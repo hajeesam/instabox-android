@@ -1,5 +1,6 @@
 package com.hajeesam.instaboxdesktop;
 
+import android.content.res.AssetManager;
 import android.util.Base64;
 
 import java.io.BufferedInputStream;
@@ -30,14 +31,17 @@ import javax.net.ssl.SSLSocketFactory;
 final class WsProxy {
     private final String token;
     private final String machineId;
+    private final AssetManager assets;
+    volatile String lastStatus = "";
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private ServerSocket server;
     private volatile boolean running;
     int port;
 
-    WsProxy(String token, String machineId) {
+    WsProxy(String token, String machineId, AssetManager assets) {
         this.token = token;
         this.machineId = machineId;
+        this.assets = assets;
     }
 
     void start() throws IOException {
@@ -75,12 +79,12 @@ final class WsProxy {
             OutputStream cout = client.getOutputStream();
             String request = readHeaders(cin);
             String key = header(request, "sec-websocket-key");
-            String protocol = header(request, "sec-websocket-protocol");
             if (key == null) {
+                serveStatic(request, cout);
                 client.close();
                 return;
             }
-
+            String protocol = header(request, "sec-websocket-protocol");
             SSLSocket tls = (SSLSocket) SSLSocketFactory.getDefault()
                     .createSocket("api.instabox.sh", 443);
             tls.setTcpNoDelay(true);
@@ -100,6 +104,24 @@ final class WsProxy {
             uout.write(upgrade.getBytes(StandardCharsets.UTF_8));
             uout.flush();
             String response = readHeaders(uin);
+            if (response.contains(" 409")) {
+                try {
+                    Api.desktopAction(token, machineId, "start");
+                } catch (Exception ignored) {
+                }
+                upstream.close();
+                tls = (SSLSocket) SSLSocketFactory.getDefault()
+                        .createSocket("api.instabox.sh", 443);
+                tls.setTcpNoDelay(true);
+                tls.startHandshake();
+                upstream = tls;
+                uout = tls.getOutputStream();
+                uin = new BufferedInputStream(tls.getInputStream());
+                uout.write(upgrade.getBytes(StandardCharsets.UTF_8));
+                uout.flush();
+                response = readHeaders(uin);
+            }
+            lastStatus = response.split("\r\n")[0];
             if (!response.contains(" 101")) {
                 String status = response.split("\r\n")[0];
                 byte[] body = ("VNC upstream refused: " + status).getBytes(StandardCharsets.UTF_8);
@@ -128,13 +150,45 @@ final class WsProxy {
             cout.flush();
 
             final Socket up = upstream;
-            pool.execute(() -> pipe(uin, cout, client, up));
+            final InputStream upIn = uin;
+            pool.execute(() -> pipe(upIn, cout, client, up));
             pipe(cin, uout, up, client);
         } catch (Exception e) {
             try { client.close(); } catch (IOException ignored) {}
             if (upstream != null) {
                 try { upstream.close(); } catch (IOException ignored) {}
             }
+        }
+    }
+
+    private void serveStatic(String request, OutputStream out) throws IOException {
+        String firstLine = request.split("\r\n")[0];
+        String[] parts = firstLine.split(" ");
+        String path = parts.length > 1 ? parts[1] : "/";
+        int q = path.indexOf('?');
+        if (q >= 0) path = path.substring(0, q);
+        if (path.equals("/")) path = "/vnc.html";
+        String assetPath = "novnc" + path;
+        try (InputStream in = assets.open(assetPath)) {
+            byte[] data = in.readAllBytes();
+            String type = path.endsWith(".html") ? "text/html"
+                    : path.endsWith(".js") ? "text/javascript"
+                    : path.endsWith(".css") ? "text/css"
+                    : path.endsWith(".svg") ? "image/svg+xml"
+                    : path.endsWith(".png") ? "image/png"
+                    : "application/octet-stream";
+            out.write(("HTTP/1.1 200 OK\r\nContent-Type: " + type
+                    + "\r\nContent-Length: " + data.length
+                    + "\r\nCache-Control: no-store\r\n\r\n")
+                    .getBytes(StandardCharsets.UTF_8));
+            out.write(data);
+            out.flush();
+        } catch (IOException e) {
+            byte[] body = "not found".getBytes(StandardCharsets.UTF_8);
+            out.write(("HTTP/1.1 404 Not Found\r\nContent-Length: " + body.length
+                    + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+            out.write(body);
+            out.flush();
         }
     }
 

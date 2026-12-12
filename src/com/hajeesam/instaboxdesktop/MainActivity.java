@@ -325,9 +325,9 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) {
                 }
                 if (proxy != null) proxy.stop();
-                proxy = new WsProxy(token, acc.machineId);
+                proxy = new WsProxy(token, acc.machineId, getAssets());
                 proxy.start();
-                String url = "file:///android_asset/novnc/vnc.html"
+                String url = "http://127.0.0.1:" + proxy.port + "/vnc.html"
                         + "?autoconnect=true&host=127.0.0.1&port=" + proxy.port
                         + "&encrypt=false&path=websockify&resize=scale&show_dot=true";
                 ui.post(() -> {
