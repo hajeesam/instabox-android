@@ -4,3 +4,4 @@ signing/
 *.keystore
 *.jks
 local.properties
+*.idsig
