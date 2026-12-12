@@ -65,6 +65,8 @@ public class MainActivity extends Activity {
     private TextView viewerTitle;
     private WebView webView;
     private ProgressBar progress;
+    private LinearLayout toolPanel;
+    private boolean immersive;
 
     private final List<Store.Account> accounts = new ArrayList<>();
     private final Map<String, String> states = new HashMap<>();
@@ -315,9 +317,193 @@ public class MainActivity extends Activity {
                 progress.setProgress(p);
             }
         });
-        viewerScreen.addView(webView);
+        // Native noVNC-style toolbar overlay: the stream-link viewer is
+        // an embed without its own control bar, so the tools live here
+        // and drive the page with synthetic keyboard events.
+        FrameLayout frame = new FrameLayout(this);
+        frame.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        webView.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        frame.addView(webView);
+
+        LinearLayout tools = new LinearLayout(this);
+        tools.setOrientation(LinearLayout.VERTICAL);
+        tools.setBackgroundColor(0xcc1b222b);
+        tools.setPadding(dp(4), dp(8), dp(4), dp(8));
+        FrameLayout.LayoutParams toolsLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        toolsLp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
+        toolsLp.leftMargin = dp(6);
+        tools.setLayoutParams(toolsLp);
+
+        String[][] toolDefs = {
+                {"⌨", "keyboard"}, {"⌘", "keys"}, {"▤", "clipboard"},
+                {"⛶", "fullscreen"}, {"⏻", "disconnect"}};
+        for (String[] def : toolDefs) {
+            Button b = button(def[0], false);
+            b.setTextSize(18);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(48), dp(48));
+            blp.bottomMargin = dp(6);
+            b.setLayoutParams(blp);
+            final String action = def[1];
+            b.setOnClickListener(v -> toolAction(action));
+            tools.addView(b);
+        }
+        frame.addView(tools);
+
+        toolPanel = new LinearLayout(this);
+        toolPanel.setOrientation(LinearLayout.VERTICAL);
+        toolPanel.setBackgroundColor(0xe61b222b);
+        toolPanel.setPadding(dp(12), dp(10), dp(12), dp(10));
+        FrameLayout.LayoutParams panelLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        panelLp.gravity = Gravity.BOTTOM;
+        toolPanel.setLayoutParams(panelLp);
+        toolPanel.setVisibility(View.GONE);
+        frame.addView(toolPanel);
+
+        viewerScreen.addView(frame);
         viewerScreen.setVisibility(View.GONE);
         root.addView(viewerScreen);
+    }
+
+    private void jsKey(String key, String code, int keyCode, boolean ctrl, boolean alt) {
+        String js = "(function(){var c=document.querySelector('canvas');"
+                + "var t=document.activeElement&&document.activeElement!==document.body"
+                + "?document.activeElement:(c||document);"
+                + "['keydown','keyup'].forEach(function(type){"
+                + "var e=new KeyboardEvent(type,{key:'" + key + "',code:'" + code
+                + "',keyCode:" + keyCode + ",which:" + keyCode
+                + ",ctrlKey:" + ctrl + ",altKey:" + alt + ",bubbles:true,cancelable:true});"
+                + "Object.defineProperty(e,'keyCode',{get:function(){return " + keyCode + "}});"
+                + "Object.defineProperty(e,'which',{get:function(){return " + keyCode + "}});"
+                + "t.dispatchEvent(e);document.dispatchEvent(e);});})()";
+        webView.evaluateJavascript(js, null);
+    }
+
+    private void jsType(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (ch == '\n') {
+                jsKey("Enter", "Enter", 13, false, false);
+            } else if (ch == '\t') {
+                jsKey("Tab", "Tab", 9, false, false);
+            } else {
+                String k = String.valueOf(ch).replace("\\", "\\\\").replace("'", "\\'");
+                jsKey(k, "", ch, false, false);
+            }
+        }
+    }
+
+    private void showPanel(View content) {
+        toolPanel.removeAllViews();
+        if (content == null) {
+            toolPanel.setVisibility(View.GONE);
+            return;
+        }
+        toolPanel.addView(content);
+        toolPanel.setVisibility(View.VISIBLE);
+    }
+
+    private void toolAction(String action) {
+        switch (action) {
+            case "disconnect":
+                closeViewer();
+                break;
+            case "fullscreen":
+                immersive = !immersive;
+                if (immersive) {
+                    getWindow().getDecorView().setSystemUiVisibility(
+                            View.SYSTEM_UI_FLAG_FULLSCREEN
+                                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+                } else {
+                    getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+                }
+                break;
+            case "keyboard": {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                EditText input = new EditText(this);
+                input.setHint("Ketik teks untuk desktop…");
+                input.setTextColor(TEXT);
+                input.setHintTextColor(MUTED);
+                input.setLayoutParams(new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                row.addView(input);
+                Button send = button("Kirim", true);
+                send.setOnClickListener(v -> {
+                    jsType(input.getText().toString());
+                    input.setText("");
+                });
+                row.addView(send);
+                Button enter = button("Enter", false);
+                enter.setOnClickListener(v -> jsKey("Enter", "Enter", 13, false, false));
+                row.addView(enter);
+                showPanel(row);
+                input.requestFocus();
+                break;
+            }
+            case "clipboard": {
+                LinearLayout col = new LinearLayout(this);
+                col.setOrientation(LinearLayout.VERTICAL);
+                EditText input = new EditText(this);
+                input.setHint("Tempel teks di sini, lalu ketik ke desktop");
+                input.setTextColor(TEXT);
+                input.setHintTextColor(MUTED);
+                input.setMinLines(2);
+                col.addView(input);
+                LinearLayout row = new LinearLayout(this);
+                Button paste = button("Tempel dari HP", false);
+                paste.setOnClickListener(v -> {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0) {
+                        CharSequence t = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
+                        if (t != null) input.setText(t);
+                    }
+                });
+                row.addView(paste);
+                Button type = button("Ketik ke Desktop", true);
+                type.setOnClickListener(v -> jsType(input.getText().toString()));
+                row.addView(type);
+                col.addView(row);
+                showPanel(col);
+                break;
+            }
+            case "keys": {
+                LinearLayout col = new LinearLayout(this);
+                col.setOrientation(LinearLayout.VERTICAL);
+                String[][][] rows = {
+                        {{"Esc", "Escape", "Escape", "27"}, {"Tab", "Tab", "Tab", "9"},
+                         {"⌫", "Backspace", "Backspace", "8"}, {"Del", "Delete", "Delete", "46"}},
+                        {{"←", "ArrowLeft", "ArrowLeft", "37"}, {"↑", "ArrowUp", "ArrowUp", "38"},
+                         {"↓", "ArrowDown", "ArrowDown", "40"}, {"→", "ArrowRight", "ArrowRight", "39"}},
+                        {{"Home", "Home", "Home", "36"}, {"End", "End", "End", "35"},
+                         {"PgUp", "PageUp", "PageUp", "33"}, {"PgDn", "PageDown", "PageDown", "34"}},
+                        {{"Ctrl+C", "c", "KeyC", "67", "ctrl"}, {"Ctrl+V", "v", "KeyV", "86", "ctrl"},
+                         {"Ctrl+A", "a", "KeyA", "65", "ctrl"}, {"Ctrl+Z", "z", "KeyZ", "90", "ctrl"}},
+                        {{"F1", "F1", "F1", "112"}, {"F2", "F2", "F2", "113"},
+                         {"F5", "F5", "F5", "116"}, {"F11", "F11", "F11", "122"},
+                         {"F12", "F12", "F12", "123"}}};
+                for (String[][] rowDef : rows) {
+                    LinearLayout row = new LinearLayout(this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    for (String[] def : rowDef) {
+                        Button b = button(def[0], false);
+                        b.setLayoutParams(new LinearLayout.LayoutParams(0,
+                                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                        b.setOnClickListener(v -> jsKey(def[1], def[2],
+                                Integer.parseInt(def[3]),
+                                def.length > 4 && def[4].equals("ctrl"), false));
+                        row.addView(b);
+                    }
+                    col.addView(row);
+                }
+                showPanel(col);
+                break;
+            }
+        }
     }
 
     private void openAccount(Store.Account acc) {
