@@ -58,8 +58,11 @@ public class MainActivity extends Activity {
 
     private Store store;
     private SharedPreferences settings;
-    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    // Separate queues so a click never waits behind a screenshot fetch.
+    private final ExecutorService frameIo = Executors.newSingleThreadExecutor();
+    private final ExecutorService controlIo = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private View tapIndicator;
 
     private ImageView desktop;
     private LinearLayout overlay;
@@ -140,8 +143,8 @@ public class MainActivity extends Activity {
         btnPan.setOnClickListener(v -> {
             panMode = !panMode;
             setBtnActive(btnPan, panMode);
-            toast(panMode ? "Mode geser: seret untuk menggeser, cubit untuk zoom"
-                    : "Mode klik: ketuk desktop untuk klik");
+            toast(panMode ? "Mode geser aktif: seret untuk menggeser tampilan. Ketuk tetap klik."
+                    : "Mode geser mati");
         });
         btnPan.setOnLongClickListener(v -> {
             resetZoom();
@@ -179,6 +182,16 @@ public class MainActivity extends Activity {
 
         buildExtraKeys();
         setupTouch();
+
+        // Tap feedback ring, shown where the finger landed.
+        tapIndicator = new View(this);
+        tapIndicator.setBackgroundResource(R.drawable.bg_tap);
+        tapIndicator.setVisibility(View.GONE);
+        int size = (int) (40 * getResources().getDisplayMetrics().density);
+        android.widget.FrameLayout.LayoutParams lp =
+                new android.widget.FrameLayout.LayoutParams(size, size);
+        tapIndicator.setLayoutParams(lp);
+        ((android.widget.FrameLayout) desktop.getParent()).addView(tapIndicator);
 
         desktop.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) -> {
             if (!zoomed) fitMatrix();
@@ -223,21 +236,23 @@ public class MainActivity extends Activity {
                 return true;
             }
 
+            // Taps always click, even in drag mode — drag mode only
+            // changes what a drag does. A modal click-blocker traps users.
             @Override
             public boolean onSingleTapConfirmed(MotionEvent e) {
-                if (!panMode) tapDesktop(e.getX(), e.getY(), 1, 1);
+                tapDesktop(e.getX(), e.getY(), 1, 1);
                 return true;
             }
 
             @Override
             public boolean onDoubleTap(MotionEvent e) {
-                if (!panMode) tapDesktop(e.getX(), e.getY(), 1, 2);
+                tapDesktop(e.getX(), e.getY(), 1, 2);
                 return true;
             }
 
             @Override
             public void onLongPress(MotionEvent e) {
-                if (!panMode) tapDesktop(e.getX(), e.getY(), 3, 1);
+                tapDesktop(e.getX(), e.getY(), 3, 1);
             }
 
             @Override
@@ -444,7 +459,8 @@ public class MainActivity extends Activity {
     private void setFullscreen(boolean on) {
         fullscreen = on;
         setBtnActive(btnFullscreen, on);
-        statusChip.setVisibility(on ? View.GONE : View.VISIBLE);
+        // Status chip stays visible in fullscreen: it is the only
+        // account/state feedback and the manual refresh target.
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController c = getWindow().getInsetsController();
             if (c != null) {
@@ -505,7 +521,7 @@ public class MainActivity extends Activity {
         if (current == null || !connected || stateInFlight) return;
         stateInFlight = true;
         final Store.Account acc = current;
-        io.execute(() -> {
+        controlIo.execute(() -> {
             try {
                 JSONObject resp = Api.machines(store.token(acc));
                 JSONArray machines = resp.optJSONArray("machines");
@@ -574,7 +590,7 @@ public class MainActivity extends Activity {
         frameInFlight = true;
         final Store.Account acc = current;
         final int q = quality;
-        io.execute(() -> {
+        frameIo.execute(() -> {
             try {
                 byte[] jpg = Api.screenshot(store.token(acc), acc.machineId, q);
                 Bitmap bmp = BitmapFactory.decodeByteArray(jpg, 0, jpg.length);
@@ -613,11 +629,12 @@ public class MainActivity extends Activity {
         if (current == null || !isRunning()) return;
         int[] xy = mapTap(viewX, viewY);
         if (xy == null) return;
+        showTapIndicator(viewX, viewY);
         final Store.Account acc = current;
         final boolean ctrl = modCtrl;
         final boolean alt = modAlt;
         clearModifiers();
-        io.execute(() -> {
+        controlIo.execute(() -> {
             try {
                 Api.click(store.token(acc), acc.machineId, xy[0], xy[1], button, repeat, ctrl, alt);
             } catch (Exception e) {
@@ -625,6 +642,21 @@ public class MainActivity extends Activity {
             }
             ui.postDelayed(this::fetchFrame, 300);
         });
+    }
+
+    private void showTapIndicator(float x, float y) {
+        if (tapIndicator == null) return;
+        android.widget.FrameLayout.LayoutParams lp =
+                (android.widget.FrameLayout.LayoutParams) tapIndicator.getLayoutParams();
+        lp.leftMargin = (int) x - lp.width / 2;
+        lp.topMargin = (int) y - lp.height / 2;
+        tapIndicator.setLayoutParams(lp);
+        tapIndicator.setAlpha(1f);
+        tapIndicator.setScaleX(0.6f);
+        tapIndicator.setScaleY(0.6f);
+        tapIndicator.setVisibility(View.VISIBLE);
+        tapIndicator.animate().alpha(0f).scaleX(1.3f).scaleY(1.3f).setDuration(450)
+                .withEndAction(() -> tapIndicator.setVisibility(View.GONE)).start();
     }
 
     private void sendTypedText() {
@@ -648,7 +680,7 @@ public class MainActivity extends Activity {
 
     private void typeIntoBox(String text) {
         final Store.Account acc = current;
-        io.execute(() -> {
+        controlIo.execute(() -> {
             try {
                 Api.typeText(store.token(acc), acc.machineId, text);
             } catch (Exception e) {
@@ -677,7 +709,7 @@ public class MainActivity extends Activity {
     private void sendKey(String keysym) {
         if (!requireRunning()) return;
         final Store.Account acc = current;
-        io.execute(() -> {
+        controlIo.execute(() -> {
             try {
                 Api.key(store.token(acc), acc.machineId, keysym);
             } catch (Exception e) {
@@ -700,7 +732,7 @@ public class MainActivity extends Activity {
         btnOverlayAction.setEnabled(false);
         btnOverlayAction.setText("Membangunkan…");
         final Store.Account acc = current;
-        io.execute(() -> {
+        controlIo.execute(() -> {
             try {
                 Api.resume(store.token(acc), acc.machineId);
                 ui.post(() -> {
@@ -759,7 +791,7 @@ public class MainActivity extends Activity {
         awakeBox.setChecked(keepAwake);
         root.addView(awakeBox);
 
-        TextView about = label("InstaBox Desktop v1.1.0 — token tersimpan terenkripsi di HP ini, "
+        TextView about = label("InstaBox Desktop v1.1.1 — token tersimpan terenkripsi di HP ini, "
                 + "desktop diambil sebagai screenshot berkala dari dalam box.");
         about.setTextSize(12);
         root.addView(about);
@@ -830,7 +862,7 @@ public class MainActivity extends Activity {
     }
 
     private void validateAndSave(String token, AlertDialog dialog) {
-        io.execute(() -> {
+        controlIo.execute(() -> {
             try {
                 JSONObject resp = Api.machines(token);
                 JSONArray machines = resp.optJSONArray("machines");
@@ -897,6 +929,8 @@ public class MainActivity extends Activity {
     }
 
     private void resetDesktop() {
+        panMode = false;
+        setBtnActive(btnPan, false);
         desktop.setImageBitmap(null);
         if (lastFrame != null) {
             lastFrame.recycle();
