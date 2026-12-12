@@ -122,6 +122,12 @@ public class MainActivity extends Activity {
     private int vncPointerX;
     private int vncPointerY;
     private long lastPingMs;
+    private int pendingDirtyL = Integer.MAX_VALUE;
+    private int pendingDirtyT = Integer.MAX_VALUE;
+    private int pendingDirtyR;
+    private int pendingDirtyB;
+    private long lastUpdateCount;
+    private int vncFps;
     private android.widget.ImageView cursorView;
     private Bitmap cursorBitmap;
     private int cursorHotX;
@@ -792,6 +798,10 @@ public class MainActivity extends Activity {
             if (!resumed) return;
             updateStatusLine();
             updateOverlayButton();
+            if (rfb != null) {
+                vncFps = (int) (rfb.updateCount - lastUpdateCount);
+                lastUpdateCount = rfb.updateCount;
+            }
             if (vncActive && rfb != null
                     && System.currentTimeMillis() - lastPingMs > 5000) {
                 lastPingMs = System.currentTimeMillis();
@@ -1119,10 +1129,43 @@ public class MainActivity extends Activity {
 
             @Override
             public void onUpdate() {
+                RfbClient c = rfb;
+                if (c != null && c.dirtyR > c.dirtyL) {
+                    synchronized (MainActivity.this) {
+                        pendingDirtyL = Math.min(pendingDirtyL, c.dirtyL);
+                        pendingDirtyT = Math.min(pendingDirtyT, c.dirtyT);
+                        pendingDirtyR = Math.max(pendingDirtyR, c.dirtyR);
+                        pendingDirtyB = Math.max(pendingDirtyB, c.dirtyB);
+                    }
+                }
                 long now = System.currentTimeMillis();
-                if (now - lastInvalidateMs < 16) return;
+                if (now - lastInvalidateMs < 16) {
+                    ui.postDelayed(this::flushDirty, 16);
+                    return;
+                }
                 lastInvalidateMs = now;
-                ui.post(() -> desktop.invalidate());
+                ui.post(this::flushDirty);
+            }
+
+            private void flushDirty() {
+                int l, t, r, b;
+                synchronized (MainActivity.this) {
+                    l = pendingDirtyL; t = pendingDirtyT;
+                    r = pendingDirtyR; b = pendingDirtyB;
+                    pendingDirtyL = Integer.MAX_VALUE;
+                    pendingDirtyT = Integer.MAX_VALUE;
+                    pendingDirtyR = 0;
+                    pendingDirtyB = 0;
+                }
+                if (r <= l || b <= t) {
+                    desktop.invalidate();
+                    return;
+                }
+                float[] pts = {l, t, r, b};
+                matrix.mapPoints(pts);
+                desktop.invalidate(new android.graphics.Rect(
+                        (int) pts[0] - 2, (int) pts[1] - 2,
+                        (int) pts[2] + 2, (int) pts[3] + 2));
             }
 
             @Override
@@ -1172,18 +1215,19 @@ public class MainActivity extends Activity {
                 if (!ok) {
                     ui.post(() -> {
                         if (rfb == client) rfb = null;
-                        vncRetryAfterMs = System.currentTimeMillis() + 60000;
+                        vncRetryAfterMs = System.currentTimeMillis() + 15000;
                         vncFailReason = client.httpStatus == 401 || client.httpStatus == 403
                                 ? "token butuh scope machines:write"
                                 : "VNC gagal " + client.httpStatus;
                         statusChip.setText(vncFailReason + " — mode screenshot");
+                        toast(vncFailReason + " — memakai mode screenshot (lambat)");
                         scheduleFrame(0);
                     });
                 }
             } catch (Exception e) {
                 ui.post(() -> {
                     if (rfb == client) rfb = null;
-                    vncRetryAfterMs = System.currentTimeMillis() + 60000;
+                    vncRetryAfterMs = System.currentTimeMillis() + 15000;
                     vncFailReason = "VNC gagal: " + friendlyError(e);
                     statusChip.setText(vncFailReason + " — mode screenshot");
                     scheduleFrame(0);
@@ -1306,7 +1350,20 @@ public class MainActivity extends Activity {
         awakeBox.setChecked(keepAwake);
         root.addView(awakeBox);
 
-        TextView about = label("InstaBox Desktop v1.5.0 — token tersimpan terenkripsi di HP ini, "
+        TextView stats = new TextView(this);
+        if (vncActive && rfb != null) {
+            stats.setText("VNC aktif • RTT " + rfb.rttMs + " ms • " + vncFps
+                    + " update/dtk • decode " + rfb.decodeMsAvg + " ms • update terakhir "
+                    + (rfb.lastUpdateBytes / 1024) + " KB");
+        } else if (useVnc) {
+            stats.setText("Mode screenshot (VNC belum tersambung"
+                    + (vncFailReason != null ? ": " + vncFailReason : "") + ")");
+        } else {
+            stats.setText("Mode screenshot (VNC dimatikan di pengaturan)");
+        }
+        stats.setPadding(0, 24, 0, 0);
+        root.addView(stats);
+        TextView about = label("InstaBox Desktop v1.6.0 — token tersimpan terenkripsi di HP ini, "
                 + "desktop diambil sebagai screenshot berkala dari dalam box.");
         about.setTextSize(12);
         root.addView(about);
@@ -1611,6 +1668,7 @@ public class MainActivity extends Activity {
             if (vncActive) {
                 sb.append(" — jalan • VNC");
                 if (rfb != null && rfb.rttMs >= 0) sb.append(" ").append(rfb.rttMs).append("ms");
+                sb.append(" • ").append(vncFps).append("fps");
             } else if (useVnc) {
                 sb.append(" — jalan • screenshot");
                 if (vncFailReason != null) sb.append(" (").append(vncFailReason).append(")");

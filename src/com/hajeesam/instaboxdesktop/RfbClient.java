@@ -45,6 +45,11 @@ class RfbClient implements WsClient.Listener {
     int httpStatus;
     String httpBody = "";
     volatile long rttMs = -1;
+    volatile long updateCount;
+    volatile long lastUpdateBytes;
+    volatile long decodeMsAvg;
+    volatile int dirtyL, dirtyT, dirtyR, dirtyB;
+    private long updateBytesAcc;
     private volatile long pingSentMs;
 
     RfbClient(Listener listener) {
@@ -191,10 +196,15 @@ class RfbClient implements WsClient.Listener {
             while (running) {
                 int type = readByte();
                 switch (type) {
-                    case 0:
+                    case 0: {
+                        long t0 = System.currentTimeMillis();
                         readFramebufferUpdate();
+                        long dt = System.currentTimeMillis() - t0;
+                        decodeMsAvg = decodeMsAvg == 0 ? dt : (decodeMsAvg * 3 + dt) / 4;
+                        updateCount++;
                         listener.onUpdate();
                         break;
+                    }
                     case 1: { // SetColourMapEntries
                         readExact(1);
                         readExact(2);
@@ -207,6 +217,7 @@ class RfbClient implements WsClient.Listener {
                     case 3: { // ServerCutText
                         readExact(3);
                         int len = readU32();
+                    updateBytesAcc += len;
                         byte[] text = readExact(len);
                         listener.onClipboard(new String(text, StandardCharsets.ISO_8859_1));
                         break;
@@ -283,12 +294,23 @@ class RfbClient implements WsClient.Listener {
         // Pipeline: ask for the next update before decoding this one,
         // so network round-trip overlaps decode instead of adding to it.
         if (!paused) requestUpdate(true);
+        dirtyL = Integer.MAX_VALUE;
+        dirtyT = Integer.MAX_VALUE;
+        dirtyR = 0;
+        dirtyB = 0;
+        updateBytesAcc = 0;
         for (int i = 0; i < nRects; i++) {
             int x = readU16();
             int y = readU16();
             int w = readU16();
             int h = readU16();
             int enc = readU32();
+            if (enc >= 0) {
+                dirtyL = Math.min(dirtyL, x);
+                dirtyT = Math.min(dirtyT, y);
+                dirtyR = Math.max(dirtyR, x + w);
+                dirtyB = Math.max(dirtyB, y + h);
+            }
             switch (enc) {
                 case 0:
                     decodeRaw(x, y, w, h);
@@ -315,6 +337,7 @@ class RfbClient implements WsClient.Listener {
                     break;
                 }
                 case -224: // LastRect
+                    lastUpdateBytes = updateBytesAcc;
                     return;
                 case -239: { // Cursor shape; rendered locally, moves instantly
                     byte[] px = readExact(w * h * 4);
