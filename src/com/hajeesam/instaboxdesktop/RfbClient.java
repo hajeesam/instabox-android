@@ -43,6 +43,8 @@ class RfbClient implements WsClient.Listener {
 
     int httpStatus;
     String httpBody = "";
+    volatile long rttMs = -1;
+    private volatile long pingSentMs;
 
     RfbClient(Listener listener) {
         this.listener = listener;
@@ -96,6 +98,17 @@ class RfbClient implements WsClient.Listener {
             rfbOut.flush();
         } catch (IOException ignored) {
         }
+    }
+
+    @Override
+    public void onPong(byte[] data) {
+        if (pingSentMs > 0) rttMs = System.currentTimeMillis() - pingSentMs;
+    }
+
+    void ping() {
+        if (!isRunning()) return;
+        pingSentMs = System.currentTimeMillis();
+        try { ws.sendPing(new byte[]{1}); } catch (Exception ignored) {}
     }
 
     @Override
@@ -180,11 +193,7 @@ class RfbClient implements WsClient.Listener {
                     case 0:
                         readFramebufferUpdate();
                         listener.onUpdate();
-                        if (!paused) {
-                            // Cap request rate; server only sends changes.
-                            Thread.sleep(16);
-                            requestUpdate(true);
-                        }
+                        if (!paused) requestUpdate(true);
                         break;
                     case 1: { // SetColourMapEntries
                         readExact(1);

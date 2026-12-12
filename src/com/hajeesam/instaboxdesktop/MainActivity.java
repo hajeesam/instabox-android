@@ -117,6 +117,11 @@ public class MainActivity extends Activity {
     private long vncRetryAfterMs;
     private String lastBoxClipboard;
     private long lastInvalidateMs;
+    private String vncFailReason;
+    private boolean vncPointerDown;
+    private int vncPointerX;
+    private int vncPointerY;
+    private long lastPingMs;
     private boolean keepAwake = true;
 
     // ------------------------------------------------------------ lifecycle -
@@ -279,6 +284,14 @@ public class MainActivity extends Activity {
         if (multiTouch || panning || mouseDragging) return;
         longPressFired = true;
         showTapIndicator(downX, downY);
+        if (vncPointerDown && rfb != null) {
+            rfb.pointer(vncPointerX, vncPointerY, 0);
+            rfb.pointer(vncPointerX, vncPointerY, 4);
+            rfb.pointer(vncPointerX, vncPointerY, 0);
+            vncPointerDown = false;
+            clearModifiers();
+            return;
+        }
         tapDesktop(downX, downY, 3, 1);
     };
 
@@ -319,16 +332,48 @@ public class MainActivity extends Activity {
                 panning = false;
                 mouseDragging = false;
                 longPressFired = false;
+                if (vncActive && rfb != null && !panMode && !zoomed) {
+                    int[] xy = mapTap(downX, downY);
+                    if (xy != null) {
+                        if (modCtrl) rfb.key(0xffe3, true);
+                        if (modAlt) rfb.key(0xffe9, true);
+                        rfb.pointer(xy[0], xy[1], 1);
+                        vncPointerDown = true;
+                        vncPointerX = xy[0];
+                        vncPointerY = xy[1];
+                        showTapIndicator(downX, downY);
+                    }
+                }
                 ui.postDelayed(longPressRunnable, 550);
                 break;
             case MotionEvent.ACTION_POINTER_DOWN:
                 multiTouch = true;
                 ui.removeCallbacks(longPressRunnable);
                 cancelPendingTap();
+                if (vncPointerDown && rfb != null) {
+                    rfb.pointer(vncPointerX, vncPointerY, 0);
+                    vncPointerDown = false;
+                    clearModifiers();
+                }
                 if (mouseDragging) endMouseDrag(e.getX(), e.getY());
                 break;
             case MotionEvent.ACTION_MOVE:
                 if (multiTouch || e.getPointerCount() > 1) break;
+                if (vncPointerDown && rfb != null) {
+                    float d = (float) Math.hypot(e.getX() - downX, e.getY() - downY);
+                    if (d > slop) ui.removeCallbacks(longPressRunnable);
+                    long nowMs = System.currentTimeMillis();
+                    if (nowMs - lastMoveSentMs > 16) {
+                        lastMoveSentMs = nowMs;
+                        int[] xy = mapTapClamped(e.getX(), e.getY());
+                        vncPointerX = xy[0];
+                        vncPointerY = xy[1];
+                        rfb.pointer(xy[0], xy[1], 1);
+                    }
+                    lastX = e.getX();
+                    lastY = e.getY();
+                    break;
+                }
                 float dx = e.getX() - lastX;
                 float dy = e.getY() - lastY;
                 float dist = (float) Math.hypot(e.getX() - downX, e.getY() - downY);
@@ -362,6 +407,15 @@ public class MainActivity extends Activity {
                 break;
             case MotionEvent.ACTION_UP:
                 ui.removeCallbacks(longPressRunnable);
+                if (vncPointerDown && rfb != null) {
+                    int[] xy = mapTapClamped(e.getX(), e.getY());
+                    rfb.pointer(xy[0], xy[1], 0);
+                    if (modAlt) rfb.key(0xffe9, false);
+                    if (modCtrl) rfb.key(0xffe3, false);
+                    clearModifiers();
+                    vncPointerDown = false;
+                    break;
+                }
                 if (multiTouch) {
                     multiTouch = false;
                     break;
@@ -384,6 +438,11 @@ public class MainActivity extends Activity {
             case MotionEvent.ACTION_CANCEL:
                 ui.removeCallbacks(longPressRunnable);
                 cancelPendingTap();
+                if (vncPointerDown && rfb != null) {
+                    rfb.pointer(vncPointerX, vncPointerY, 0);
+                    vncPointerDown = false;
+                    clearModifiers();
+                }
                 if (mouseDragging) endMouseDrag(e.getX(), e.getY());
                 panning = false;
                 multiTouch = false;
@@ -393,6 +452,12 @@ public class MainActivity extends Activity {
 
     private void onTap(float x, float y) {
         showTapIndicator(x, y);
+        if (vncActive) {
+            // No double-tap delay in VNC mode: two taps are two clicks,
+            // the box itself decides it was a double click.
+            tapDesktop(x, y, 1, 1);
+            return;
+        }
         float density = getResources().getDisplayMetrics().density;
         long now = System.currentTimeMillis();
         if (pendingSingleTap != null && now - pendingTapTime <= 400
@@ -710,6 +775,11 @@ public class MainActivity extends Activity {
             if (!resumed) return;
             updateStatusLine();
             updateOverlayButton();
+            if (vncActive && rfb != null
+                    && System.currentTimeMillis() - lastPingMs > 5000) {
+                lastPingMs = System.currentTimeMillis();
+                rfb.ping();
+            }
             ui.postDelayed(this, 1000);
         }
     };
@@ -1024,6 +1094,8 @@ public class MainActivity extends Activity {
                     if (!zoomed) fitMatrix();
                     overlay.setVisibility(View.GONE);
                     vncActive = true;
+                    vncFailReason = null;
+                    if (rfb != null) rfb.ping();
                     updateChrome();
                 });
             }
@@ -1031,7 +1103,7 @@ public class MainActivity extends Activity {
             @Override
             public void onUpdate() {
                 long now = System.currentTimeMillis();
-                if (now - lastInvalidateMs < 33) return;
+                if (now - lastInvalidateMs < 16) return;
                 lastInvalidateMs = now;
                 ui.post(() -> desktop.invalidate());
             }
@@ -1048,6 +1120,7 @@ public class MainActivity extends Activity {
                     boolean wasActive = vncActive;
                     vncActive = false;
                     vncRetryAfterMs = System.currentTimeMillis() + 15000;
+                    vncFailReason = reason;
                     if (wasActive && connected && current != null && acc.id.equals(current.id)) {
                         statusChip.setText(reason + " — mode screenshot");
                         refreshState();
@@ -1072,8 +1145,10 @@ public class MainActivity extends Activity {
                     ui.post(() -> {
                         if (rfb == client) rfb = null;
                         vncRetryAfterMs = System.currentTimeMillis() + 60000;
-                        statusChip.setText("VNC gagal (" + client.httpStatus
-                                + "), memakai mode screenshot");
+                        vncFailReason = client.httpStatus == 401 || client.httpStatus == 403
+                                ? "token butuh scope machines:write"
+                                : "VNC gagal " + client.httpStatus;
+                        statusChip.setText(vncFailReason + " — mode screenshot");
                         scheduleFrame(0);
                     });
                 }
@@ -1081,8 +1156,8 @@ public class MainActivity extends Activity {
                 ui.post(() -> {
                     if (rfb == client) rfb = null;
                     vncRetryAfterMs = System.currentTimeMillis() + 60000;
-                    statusChip.setText("VNC gagal: " + friendlyError(e)
-                            + " — mode screenshot");
+                    vncFailReason = "VNC gagal: " + friendlyError(e);
+                    statusChip.setText(vncFailReason + " — mode screenshot");
                     scheduleFrame(0);
                 });
             }
@@ -1184,7 +1259,7 @@ public class MainActivity extends Activity {
         awakeBox.setChecked(keepAwake);
         root.addView(awakeBox);
 
-        TextView about = label("InstaBox Desktop v1.4.0 — token tersimpan terenkripsi di HP ini, "
+        TextView about = label("InstaBox Desktop v1.4.1 — token tersimpan terenkripsi di HP ini, "
                 + "desktop diambil sebagai screenshot berkala dari dalam box.");
         about.setTextSize(12);
         root.addView(about);
@@ -1486,7 +1561,15 @@ public class MainActivity extends Activity {
         if (!connected) {
             sb.append(" — terputus");
         } else if (isRunning()) {
-            sb.append(vncActive ? " — jalan • VNC" : " — jalan");
+            if (vncActive) {
+                sb.append(" — jalan • VNC");
+                if (rfb != null && rfb.rttMs >= 0) sb.append(" ").append(rfb.rttMs).append("ms");
+            } else if (useVnc) {
+                sb.append(" — jalan • screenshot");
+                if (vncFailReason != null) sb.append(" (").append(vncFailReason).append(")");
+            } else {
+                sb.append(" — jalan • screenshot");
+            }
             if (runStartedMs > 0 && maxRunMinutes > 0) {
                 long end = runStartedMs + maxRunMinutes * 60000L;
                 long left = end - System.currentTimeMillis();

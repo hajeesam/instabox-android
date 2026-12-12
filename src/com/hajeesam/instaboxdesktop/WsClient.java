@@ -23,6 +23,7 @@ class WsClient {
 
     interface Listener {
         void onBinary(byte[] data);
+        void onPong(byte[] data);
         void onClosed(String reason);
     }
 
@@ -140,6 +141,7 @@ class WsClient {
                         sendFrame(10, payload);
                         break;
                     case 10: // pong
+                        listener.onPong(payload);
                         break;
                     case 8: // close
                         if (payload.length > 2) {
@@ -195,6 +197,10 @@ class WsClient {
 
     void sendBinary(byte[] data) throws IOException {
         sendFrame(2, data);
+    }
+
+    void sendPing(byte[] data) throws IOException {
+        sendFrame(9, data);
     }
 
     private void sendFrame(int opcode, byte[] payload) throws IOException {
