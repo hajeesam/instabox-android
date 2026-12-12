@@ -119,8 +119,8 @@ final class Api {
     }
 
     /** One desktop frame as JPEG bytes (1920x1080, ~80 KB at quality 70). */
-    static byte[] screenshot(String token, String machineId) throws Exception {
-        JSONObject r = exec(token, machineId, "DISPLAY=:1 scrot -o -q 70 /tmp/shot.jpg");
+    static byte[] screenshot(String token, String machineId, int quality) throws Exception {
+        JSONObject r = exec(token, machineId, "DISPLAY=:1 scrot -o -q " + quality + " /tmp/shot.jpg");
         if (r.optInt("exitCode", -1) != 0) {
             throw new Exception("scrot gagal: " + r.optString("stderr"));
         }
@@ -128,9 +128,20 @@ final class Api {
     }
 
     static void click(String token, String machineId, int x, int y, int button, int repeat) throws Exception {
-        String cmd = "DISPLAY=:1 xdotool mousemove " + x + " " + y
-                + (repeat > 1 ? " click --repeat " + repeat + " " + button : " click " + button);
-        exec(token, machineId, cmd);
+        click(token, machineId, x, y, button, repeat, false, false);
+    }
+
+    /** Click, optionally holding Ctrl/Alt (for ctrl+click etc.). */
+    static void click(String token, String machineId, int x, int y, int button, int repeat,
+                      boolean ctrl, boolean alt) throws Exception {
+        StringBuilder cmd = new StringBuilder("DISPLAY=:1 xdotool");
+        if (ctrl) cmd.append(" keydown ctrl");
+        if (alt) cmd.append(" keydown alt");
+        cmd.append(" mousemove ").append(x).append(' ').append(y);
+        cmd.append(repeat > 1 ? " click --repeat " + repeat + " " + button : " click " + button);
+        if (alt) cmd.append(" keyup alt");
+        if (ctrl) cmd.append(" keyup ctrl");
+        exec(token, machineId, cmd.toString());
     }
 
     static void scroll(String token, String machineId, int x, int y, boolean down) throws Exception {

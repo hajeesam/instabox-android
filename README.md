@@ -22,19 +22,17 @@ between desktops with one tap, click and type right from the phone, and
 resume sleeping machines without opening a browser.
 
 ```
-┌─────────────────────────────────────────┐
-│ ● bantaruta ▾              ⟳   + Akun   │
-├─────────────────────────────────────────┤
-│                                         │
-│         live desktop 1920×1080          │
-│      tap = click · long-press = right   │
-│         double-tap = double click       │
-│                                         │
-├─────────────────────────────────────────┤
-│ ● bantaruta — jalan • sisa maks 2j 13m  │
-│ [Ketik untuk dikirim ke desktop…] Kirim │
-│ [Enter] [Tab] [Esc] [▲ Scroll] [▼ Scroll]│
-└─────────────────────────────────────────┘
+┌──┬──────────────────────────────────────┐
+│👤│                                      │
+│✥ │         live desktop 1920×1080       │
+│⌨ │   tap = click · long-press = right   │
+│🔑│   pinch = zoom · drag = pan          │
+│📋│                                      │
+│⛶ │                                      │
+│⚙ │     ● bantaruta — jalan • 2j 13m     │
+│⏻ │                                      │
+└──┴──────────────────────────────────────┘
+   noVNC-style control bar on the left edge
 ```
 
 ## Features
@@ -45,8 +43,23 @@ resume sleeping machines without opening a browser.
   time (removing deletes only the stored token, never the machine).
 - **Desktop first** — opening the app lands directly on the selected
   account's live desktop, refreshing about every 1.2 seconds.
+- **noVNC-style control bar** — the same menu layout as the noVNC viewer,
+  every button functional:
+  - 👤 **Account** — switch accounts, add, rename, remove.
+  - ✥ **Drag mode** — drag to pan the viewport; pinch to zoom in any
+    mode; long-press to reset zoom.
+  - ⌨ **Keyboard** — typing panel: send text and Enter to the desktop.
+  - 🔑 **Extra keys** — Esc, Tab, Ctrl/Alt modifiers (also apply to the
+    next tap, for ctrl+click), arrows, Home/End, PgUp/PgDn, F1–F12,
+    Ctrl+C/V/A/Z, Backspace, Delete.
+  - 📋 **Clipboard** — paste long text or a password from your phone and
+    have it typed into the desktop.
+  - ⛶ **Fullscreen** — immersive mode, desktop edge to edge.
+  - ⚙ **Settings** — refresh speed, image quality, keep screen awake.
+  - ⏻ **Disconnect** — stop watching without touching the machine;
+    reconnect in one tap.
 - **Touch control** — tap to click, double-tap to double-click, long-press
-  for right click, scroll buttons, a typing box, and Enter/Tab/Esc keys.
+  for right click, pinch to zoom, drag to pan when zoomed.
 - **Sleep-aware** — machines auto-suspend after 30 minutes idle and cool
   down after their max run. The app shows the state, the remaining run
   time or cooldown countdown, and a one-tap **Resume** button.

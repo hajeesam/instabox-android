@@ -2,21 +2,35 @@ package com.hajeesam.instaboxdesktop;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Matrix;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -32,27 +46,40 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Main screen = the selected account's live desktop.
- * Frames are screenshots taken inside the box (see Api), refreshed every
- * ~1.2 s while running and visible. Tap = click, double-tap = double
- * click, long-press = right click.
+ * Main screen = the selected account's live desktop, with a noVNC-style
+ * control bar on the left edge: account, drag/pan, keyboard, extra keys,
+ * clipboard, fullscreen, settings, disconnect. Frames are screenshots
+ * taken inside the box (see Api); control goes through xdotool.
+ * Pinch to zoom, drag to pan when zoomed or in drag mode.
  */
 public class MainActivity extends Activity {
     private static final int DESKTOP_W = 1920;
     private static final int DESKTOP_H = 1080;
 
     private Store store;
+    private SharedPreferences settings;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
 
-    private Button btnAccount;
     private ImageView desktop;
     private LinearLayout overlay;
     private TextView overlayTitle;
     private TextView overlayMsg;
     private Button btnOverlayAction;
-    private TextView statusText;
+    private TextView statusChip;
+    private ImageButton btnPan;
+    private ImageButton btnKeyboard;
+    private ImageButton btnExtra;
+    private ImageButton btnClipboard;
+    private ImageButton btnFullscreen;
+    private ImageButton btnDisconnect;
+    private LinearLayout panelKeyboard;
+    private LinearLayout panelExtra;
+    private LinearLayout panelClipboard;
     private EditText inputText;
+    private EditText clipText;
+    private Button btnCtrl;
+    private Button btnAlt;
 
     private Store.Account current;
     private String machineState = "";
@@ -60,9 +87,24 @@ public class MainActivity extends Activity {
     private long runStartedMs = 0;
     private int maxRunMinutes = 0;
     private boolean resumed = false;
+    private boolean connected = true;
     private boolean frameInFlight = false;
     private boolean stateInFlight = false;
     private Bitmap lastFrame = null;
+
+    private boolean panMode = false;
+    private boolean fullscreen = false;
+    private boolean modCtrl = false;
+    private boolean modAlt = false;
+    private LinearLayout openPanel = null;
+
+    private final Matrix matrix = new Matrix();
+    private float fitScale = 1f;
+    private boolean zoomed = false;
+
+    private int intervalMs = 1200;
+    private int quality = 70;
+    private boolean keepAwake = true;
 
     // ------------------------------------------------------------ lifecycle -
 
@@ -71,27 +113,59 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
         store = new Store(this);
+        settings = getSharedPreferences("settings", MODE_PRIVATE);
+        intervalMs = settings.getInt("intervalMs", 1200);
+        quality = settings.getInt("quality", 70);
+        keepAwake = settings.getBoolean("keepAwake", true);
 
-        btnAccount = findViewById(R.id.btnAccount);
         desktop = findViewById(R.id.desktop);
         overlay = findViewById(R.id.overlay);
         overlayTitle = findViewById(R.id.overlayTitle);
         overlayMsg = findViewById(R.id.overlayMsg);
         btnOverlayAction = findViewById(R.id.btnOverlayAction);
-        statusText = findViewById(R.id.statusText);
+        statusChip = findViewById(R.id.statusChip);
+        btnPan = findViewById(R.id.btnPan);
+        btnKeyboard = findViewById(R.id.btnKeyboard);
+        btnExtra = findViewById(R.id.btnExtra);
+        btnClipboard = findViewById(R.id.btnClipboard);
+        btnFullscreen = findViewById(R.id.btnFullscreen);
+        btnDisconnect = findViewById(R.id.btnDisconnect);
+        panelKeyboard = findViewById(R.id.panelKeyboard);
+        panelExtra = findViewById(R.id.panelExtra);
+        panelClipboard = findViewById(R.id.panelClipboard);
         inputText = findViewById(R.id.inputText);
+        clipText = findViewById(R.id.clipText);
 
-        btnAccount.setOnClickListener(v -> showAccountList());
-        findViewById(R.id.btnAdd).setOnClickListener(v -> showAddAccount());
-        findViewById(R.id.btnRefresh).setOnClickListener(v -> {
+        findViewById(R.id.btnAccount).setOnClickListener(v -> showAccountList());
+        btnPan.setOnClickListener(v -> {
+            panMode = !panMode;
+            setBtnActive(btnPan, panMode);
+            toast(panMode ? "Mode geser: seret untuk menggeser, cubit untuk zoom"
+                    : "Mode klik: ketuk desktop untuk klik");
+        });
+        btnPan.setOnLongClickListener(v -> {
+            resetZoom();
+            toast("Zoom direset");
+            return true;
+        });
+        btnKeyboard.setOnClickListener(v -> togglePanel(panelKeyboard, btnKeyboard));
+        btnExtra.setOnClickListener(v -> togglePanel(panelExtra, btnExtra));
+        btnClipboard.setOnClickListener(v -> togglePanel(panelClipboard, btnClipboard));
+        btnFullscreen.setOnClickListener(v -> setFullscreen(!fullscreen));
+        findViewById(R.id.btnSettings).setOnClickListener(v -> showSettings());
+        btnDisconnect.setOnClickListener(v -> setConnected(!connected));
+        btnOverlayAction.setOnClickListener(v -> {
+            if (current == null) showAddAccount();
+            else if (!connected) setConnected(true);
+            else resumeMachine();
+        });
+        statusChip.setOnClickListener(v -> {
             refreshState();
             scheduleFrame(0);
         });
-        btnOverlayAction.setOnClickListener(v -> {
-            if (current == null) showAddAccount();
-            else resumeMachine();
-        });
+
         findViewById(R.id.btnSend).setOnClickListener(v -> sendTypedText());
+        findViewById(R.id.btnEnter).setOnClickListener(v -> sendKey("Return"));
         inputText.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_SEND) {
                 sendTypedText();
@@ -99,36 +173,16 @@ public class MainActivity extends Activity {
             }
             return false;
         });
-        findViewById(R.id.btnEnter).setOnClickListener(v -> sendKey("Return"));
-        findViewById(R.id.btnTab).setOnClickListener(v -> sendKey("Tab"));
-        findViewById(R.id.btnEsc).setOnClickListener(v -> sendKey("Escape"));
-        findViewById(R.id.btnScrollUp).setOnClickListener(v -> sendScroll(false));
-        findViewById(R.id.btnScrollDown).setOnClickListener(v -> sendScroll(true));
+        findViewById(R.id.btnClipPaste).setOnClickListener(v -> pasteFromPhone());
+        findViewById(R.id.btnClipType).setOnClickListener(v -> typeClipboardText());
+        findViewById(R.id.btnClipClear).setOnClickListener(v -> clipText.setText(""));
 
-        GestureDetector gestures = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
-            @Override
-            public boolean onDown(MotionEvent e) {
-                return true;
-            }
+        buildExtraKeys();
+        setupTouch();
 
-            @Override
-            public boolean onSingleTapConfirmed(MotionEvent e) {
-                tapDesktop(e.getX(), e.getY(), 1, 1);
-                return true;
-            }
-
-            @Override
-            public boolean onDoubleTap(MotionEvent e) {
-                tapDesktop(e.getX(), e.getY(), 1, 2);
-                return true;
-            }
-
-            @Override
-            public void onLongPress(MotionEvent e) {
-                tapDesktop(e.getX(), e.getY(), 3, 1);
-            }
+        desktop.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) -> {
+            if (!zoomed) fitMatrix();
         });
-        desktop.setOnTouchListener((v, event) -> gestures.onTouchEvent(event));
 
         current = store.selected();
         updateChrome();
@@ -138,7 +192,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         resumed = true;
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        applyKeepAwake();
         refreshState();
         scheduleFrame(0);
         ui.postDelayed(stateLoop, 15000);
@@ -153,6 +207,277 @@ public class MainActivity extends Activity {
         ui.removeCallbacks(frameLoop);
         ui.removeCallbacks(stateLoop);
         ui.removeCallbacks(ticker);
+    }
+
+    private void applyKeepAwake() {
+        if (keepAwake) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    // ------------------------------------------------------------ touch -
+
+    private void setupTouch() {
+        GestureDetector gestures = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onDown(MotionEvent e) {
+                return true;
+            }
+
+            @Override
+            public boolean onSingleTapConfirmed(MotionEvent e) {
+                if (!panMode) tapDesktop(e.getX(), e.getY(), 1, 1);
+                return true;
+            }
+
+            @Override
+            public boolean onDoubleTap(MotionEvent e) {
+                if (!panMode) tapDesktop(e.getX(), e.getY(), 1, 2);
+                return true;
+            }
+
+            @Override
+            public void onLongPress(MotionEvent e) {
+                if (!panMode) tapDesktop(e.getX(), e.getY(), 3, 1);
+            }
+
+            @Override
+            public boolean onScroll(MotionEvent e1, MotionEvent e2, float dx, float dy) {
+                if ((panMode || zoomed) && e2.getPointerCount() == 1) {
+                    matrix.postTranslate(-dx, -dy);
+                    clampPan();
+                    desktop.setImageMatrix(matrix);
+                    return true;
+                }
+                return false;
+            }
+        });
+        ScaleGestureDetector scaler = new ScaleGestureDetector(this,
+                new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                    @Override
+                    public boolean onScale(ScaleGestureDetector d) {
+                        float s = currentScale();
+                        float target = Math.max(fitScale * 0.95f,
+                                Math.min(fitScale * 6f, s * d.getScaleFactor()));
+                        float factor = target / s;
+                        matrix.postScale(factor, factor, d.getFocusX(), d.getFocusY());
+                        clampPan();
+                        desktop.setImageMatrix(matrix);
+                        zoomed = target > fitScale * 1.05f;
+                        if (!zoomed) fitMatrix();
+                        return true;
+                    }
+                });
+        desktop.setOnTouchListener((v, event) -> {
+            scaler.onTouchEvent(event);
+            gestures.onTouchEvent(event);
+            return true;
+        });
+    }
+
+    private float currentScale() {
+        float[] v = new float[9];
+        matrix.getValues(v);
+        return v[Matrix.MSCALE_X];
+    }
+
+    private void fitMatrix() {
+        int vw = desktop.getWidth();
+        int vh = desktop.getHeight();
+        if (vw == 0 || vh == 0) return;
+        int bw = lastFrame != null ? lastFrame.getWidth() : DESKTOP_W;
+        int bh = lastFrame != null ? lastFrame.getHeight() : DESKTOP_H;
+        fitScale = Math.min(vw / (float) bw, vh / (float) bh);
+        matrix.reset();
+        matrix.postScale(fitScale, fitScale);
+        matrix.postTranslate((vw - bw * fitScale) / 2f, (vh - bh * fitScale) / 2f);
+        desktop.setImageMatrix(matrix);
+        zoomed = false;
+    }
+
+    private void resetZoom() {
+        zoomed = false;
+        fitMatrix();
+    }
+
+    private void clampPan() {
+        int vw = desktop.getWidth();
+        int vh = desktop.getHeight();
+        int bw = lastFrame != null ? lastFrame.getWidth() : DESKTOP_W;
+        int bh = lastFrame != null ? lastFrame.getHeight() : DESKTOP_H;
+        float s = currentScale();
+        float[] v = new float[9];
+        matrix.getValues(v);
+        float tx = v[Matrix.MTRANS_X];
+        float ty = v[Matrix.MTRANS_Y];
+        float dw = bw * s;
+        float dh = bh * s;
+        float margin = 120f;
+        float clampedX = Math.max(vw - dw - margin, Math.min(margin, tx));
+        float clampedY = Math.max(vh - dh - margin, Math.min(margin, ty));
+        if (clampedX != tx || clampedY != ty) {
+            matrix.postTranslate(clampedX - tx, clampedY - ty);
+        }
+    }
+
+    private int[] mapTap(float viewX, float viewY) {
+        Matrix inv = new Matrix();
+        if (!matrix.invert(inv)) return null;
+        float[] pts = {viewX, viewY};
+        inv.mapPoints(pts);
+        int bw = lastFrame != null ? lastFrame.getWidth() : DESKTOP_W;
+        int bh = lastFrame != null ? lastFrame.getHeight() : DESKTOP_H;
+        if (pts[0] < 0 || pts[1] < 0 || pts[0] > bw || pts[1] > bh) return null;
+        // Scale bitmap coords to the box's real desktop size.
+        return new int[]{(int) (pts[0] * DESKTOP_W / bw), (int) (pts[1] * DESKTOP_H / bh)};
+    }
+
+    // ------------------------------------------------------------ panels -
+
+    private void togglePanel(LinearLayout panel, ImageButton btn) {
+        boolean opening = openPanel != panel;
+        panelKeyboard.setVisibility(View.GONE);
+        panelExtra.setVisibility(View.GONE);
+        panelClipboard.setVisibility(View.GONE);
+        setBtnActive(btnKeyboard, false);
+        setBtnActive(btnExtra, false);
+        setBtnActive(btnClipboard, false);
+        openPanel = null;
+        if (opening) {
+            panel.setVisibility(View.VISIBLE);
+            setBtnActive(btn, true);
+            openPanel = panel;
+            if (panel == panelKeyboard) {
+                inputText.requestFocus();
+                showSoftKeyboard(inputText);
+            } else if (panel == panelClipboard) {
+                clipText.requestFocus();
+            }
+        } else {
+            hideSoftKeyboard();
+        }
+    }
+
+    private void setBtnActive(ImageButton btn, boolean active) {
+        btn.setBackgroundResource(active ? R.drawable.bg_accent : android.R.color.transparent);
+    }
+
+    private void showSoftKeyboard(View view) {
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) imm.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT);
+    }
+
+    private void hideSoftKeyboard() {
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        View focus = getCurrentFocus();
+        if (imm != null && focus != null) imm.hideSoftInputFromWindow(focus.getWindowToken(), 0);
+    }
+
+    private void buildExtraKeys() {
+        LinearLayout rows = findViewById(R.id.extraRows);
+        String[][][] spec = {
+                {{"Esc", "Escape"}, {"Tab", "Tab"}, {"Ctrl", "MOD_CTRL"}, {"Alt", "MOD_ALT"}, {"Del", "Delete"}, {"⌫", "BackSpace"}},
+                {{"←", "Left"}, {"↑", "Up"}, {"↓", "Down"}, {"→", "Right"}, {"Home", "Home"}, {"End", "End"}},
+                {{"PgUp", "Prior"}, {"PgDn", "Next"}, {"F1", "F1"}, {"F2", "F2"}, {"F3", "F3"}, {"F4", "F4"}},
+                {{"F5", "F5"}, {"F6", "F6"}, {"F7", "F7"}, {"F8", "F8"}, {"F9", "F9"}, {"F10", "F10"}},
+                {{"F11", "F11"}, {"F12", "F12"}, {"Ctrl+C", "ctrl+c"}, {"Ctrl+V", "ctrl+v"}, {"Ctrl+A", "ctrl+a"}, {"Ctrl+Z", "ctrl+z"}},
+        };
+        int dp = (int) getResources().getDisplayMetrics().density;
+        for (String[][] row : spec) {
+            LinearLayout line = new LinearLayout(this);
+            line.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams lineParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lineParams.topMargin = 4 * dp;
+            line.setLayoutParams(lineParams);
+            for (String[] key : row) {
+                Button b = new Button(this);
+                b.setText(key[0]);
+                b.setAllCaps(false);
+                b.setTextColor(0xFFFFFFFF);
+                b.setTextSize(13);
+                b.setBackgroundResource(R.drawable.bg_button);
+                b.setPadding(0, 6 * dp, 0, 6 * dp);
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                p.setMarginStart(3 * dp);
+                p.setMarginEnd(3 * dp);
+                b.setLayoutParams(p);
+                final String action = key[1];
+                b.setOnClickListener(v -> onExtraKey(action, b));
+                if ("MOD_CTRL".equals(action)) btnCtrl = b;
+                if ("MOD_ALT".equals(action)) btnAlt = b;
+                line.addView(b);
+            }
+            rows.addView(line);
+        }
+    }
+
+    private void onExtraKey(String action, Button btn) {
+        if ("MOD_CTRL".equals(action)) {
+            modCtrl = !modCtrl;
+            btn.setBackgroundResource(modCtrl ? R.drawable.bg_accent : R.drawable.bg_button);
+            return;
+        }
+        if ("MOD_ALT".equals(action)) {
+            modAlt = !modAlt;
+            btn.setBackgroundResource(modAlt ? R.drawable.bg_accent : R.drawable.bg_button);
+            return;
+        }
+        String keysym = action;
+        if (!action.contains("+")) {
+            if (modCtrl) keysym = "ctrl+" + keysym;
+            if (modAlt) keysym = "alt+" + keysym;
+        }
+        clearModifiers();
+        sendKey(keysym);
+    }
+
+    private void clearModifiers() {
+        modCtrl = false;
+        modAlt = false;
+        if (btnCtrl != null) btnCtrl.setBackgroundResource(R.drawable.bg_button);
+        if (btnAlt != null) btnAlt.setBackgroundResource(R.drawable.bg_button);
+    }
+
+    // ------------------------------------------------------------ fullscreen / disconnect -
+
+    private void setFullscreen(boolean on) {
+        fullscreen = on;
+        setBtnActive(btnFullscreen, on);
+        statusChip.setVisibility(on ? View.GONE : View.VISIBLE);
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController c = getWindow().getInsetsController();
+            if (c != null) {
+                if (on) {
+                    c.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                    c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                } else {
+                    c.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                }
+            }
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(on
+                    ? View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    : View.SYSTEM_UI_FLAG_VISIBLE);
+        }
+        ui.postDelayed(() -> {
+            if (!zoomed) fitMatrix();
+        }, 300);
+    }
+
+    private void setConnected(boolean on) {
+        connected = on;
+        setBtnActive(btnDisconnect, !on);
+        if (on) {
+            toast("Menyambungkan lagi…");
+            refreshState();
+            scheduleFrame(0);
+        } else {
+            ui.removeCallbacks(frameLoop);
+            toast("Terputus. Ketuk ikon daya untuk menyambung lagi.");
+        }
+        updateChrome();
     }
 
     // ------------------------------------------------------------ state -
@@ -177,13 +502,12 @@ public class MainActivity extends Activity {
     };
 
     private void refreshState() {
-        if (current == null || stateInFlight) return;
+        if (current == null || !connected || stateInFlight) return;
         stateInFlight = true;
         final Store.Account acc = current;
         io.execute(() -> {
             try {
-                String token = store.token(acc);
-                JSONObject resp = Api.machines(token);
+                JSONObject resp = Api.machines(store.token(acc));
                 JSONArray machines = resp.optJSONArray("machines");
                 JSONObject machine = null;
                 if (machines != null) {
@@ -199,7 +523,7 @@ public class MainActivity extends Activity {
                     if (current == null || !acc.id.equals(current.id)) return;
                     if (found == null) {
                         machineState = "unknown";
-                        statusText.setText("Tidak ada machine di akun ini");
+                        statusChip.setText("Tidak ada machine di akun ini");
                         return;
                     }
                     machineState = found.optString("state", "");
@@ -215,7 +539,7 @@ public class MainActivity extends Activity {
                 ui.post(() -> {
                     stateInFlight = false;
                     if (current != null && acc.id.equals(current.id)) {
-                        statusText.setText(friendlyError(e));
+                        statusChip.setText(friendlyError(e));
                     }
                 });
             }
@@ -223,7 +547,7 @@ public class MainActivity extends Activity {
     }
 
     private boolean isRunning() {
-        return "running".equals(machineState);
+        return connected && "running".equals(machineState);
     }
 
     // ------------------------------------------------------------ frames -
@@ -249,20 +573,23 @@ public class MainActivity extends Activity {
         }
         frameInFlight = true;
         final Store.Account acc = current;
+        final int q = quality;
         io.execute(() -> {
             try {
-                byte[] jpg = Api.screenshot(store.token(acc), acc.machineId);
+                byte[] jpg = Api.screenshot(store.token(acc), acc.machineId, q);
                 Bitmap bmp = BitmapFactory.decodeByteArray(jpg, 0, jpg.length);
                 ui.post(() -> {
                     frameInFlight = false;
                     if (current != null && acc.id.equals(current.id) && bmp != null) {
+                        boolean first = lastFrame == null;
                         Bitmap old = lastFrame;
                         lastFrame = bmp;
                         desktop.setImageBitmap(bmp);
                         if (old != null && old != bmp) old.recycle();
+                        if (first && !zoomed) fitMatrix();
                         overlay.setVisibility(View.GONE);
                     }
-                    scheduleFrame(1200);
+                    scheduleFrame(intervalMs);
                 });
             } catch (Exception e) {
                 ui.post(() -> {
@@ -271,7 +598,7 @@ public class MainActivity extends Activity {
                         if (String.valueOf(e.getMessage()).contains("machine_not_running")) {
                             refreshState();
                         } else {
-                            statusText.setText(friendlyError(e));
+                            statusChip.setText(friendlyError(e));
                         }
                     }
                     scheduleFrame(3000);
@@ -287,80 +614,85 @@ public class MainActivity extends Activity {
         int[] xy = mapTap(viewX, viewY);
         if (xy == null) return;
         final Store.Account acc = current;
+        final boolean ctrl = modCtrl;
+        final boolean alt = modAlt;
+        clearModifiers();
         io.execute(() -> {
             try {
-                Api.click(store.token(acc), acc.machineId, xy[0], xy[1], button, repeat);
+                Api.click(store.token(acc), acc.machineId, xy[0], xy[1], button, repeat, ctrl, alt);
             } catch (Exception e) {
-                ui.post(() -> statusText.setText(friendlyError(e)));
+                ui.post(() -> statusChip.setText(friendlyError(e)));
             }
             ui.postDelayed(this::fetchFrame, 300);
         });
     }
 
-    private int[] mapTap(float viewX, float viewY) {
-        int vw = desktop.getWidth();
-        int vh = desktop.getHeight();
-        if (vw == 0 || vh == 0) return null;
-        float scale = Math.min(vw / (float) DESKTOP_W, vh / (float) DESKTOP_H);
-        float dw = DESKTOP_W * scale;
-        float dh = DESKTOP_H * scale;
-        float ox = (vw - dw) / 2f;
-        float oy = (vh - dh) / 2f;
-        float x = (viewX - ox) / scale;
-        float y = (viewY - oy) / scale;
-        if (x < 0 || y < 0 || x > DESKTOP_W || y > DESKTOP_H) return null;
-        return new int[]{(int) x, (int) y};
-    }
-
     private void sendTypedText() {
-        if (current == null || !isRunning()) {
-            toast("Desktop belum jalan");
-            return;
-        }
+        if (!requireRunning()) return;
         String text = inputText.getText().toString();
         if (text.isEmpty()) return;
         inputText.setText("");
+        typeIntoBox(text);
+    }
+
+    private void typeClipboardText() {
+        if (!requireRunning()) return;
+        String text = clipText.getText().toString();
+        if (text.isEmpty()) {
+            toast("Teks kosong");
+            return;
+        }
+        toast("Mengetikkan " + text.length() + " karakter ke desktop…");
+        typeIntoBox(text);
+    }
+
+    private void typeIntoBox(String text) {
         final Store.Account acc = current;
         io.execute(() -> {
             try {
                 Api.typeText(store.token(acc), acc.machineId, text);
             } catch (Exception e) {
-                ui.post(() -> statusText.setText(friendlyError(e)));
+                ui.post(() -> statusChip.setText(friendlyError(e)));
             }
             ui.postDelayed(this::fetchFrame, 300);
         });
     }
 
-    private void sendKey(String keysym) {
-        if (current == null || !isRunning()) {
-            toast("Desktop belum jalan");
-            return;
+    private void pasteFromPhone() {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null && cm.hasPrimaryClip()) {
+            ClipData clip = cm.getPrimaryClip();
+            if (clip != null && clip.getItemCount() > 0) {
+                CharSequence text = clip.getItemAt(0).coerceToText(this);
+                if (text != null) {
+                    clipText.setText(text);
+                    clipText.setSelection(clipText.getText().length());
+                    return;
+                }
+            }
         }
+        toast("Clipboard HP kosong");
+    }
+
+    private void sendKey(String keysym) {
+        if (!requireRunning()) return;
         final Store.Account acc = current;
         io.execute(() -> {
             try {
                 Api.key(store.token(acc), acc.machineId, keysym);
             } catch (Exception e) {
-                ui.post(() -> statusText.setText(friendlyError(e)));
+                ui.post(() -> statusChip.setText(friendlyError(e)));
             }
             ui.postDelayed(this::fetchFrame, 300);
         });
     }
 
-    private void sendScroll(boolean down) {
+    private boolean requireRunning() {
         if (current == null || !isRunning()) {
             toast("Desktop belum jalan");
-            return;
+            return false;
         }
-        final Store.Account acc = current;
-        io.execute(() -> {
-            try {
-                Api.scroll(store.token(acc), acc.machineId, DESKTOP_W / 2, DESKTOP_H / 2, down);
-            } catch (Exception e) {
-                ui.post(() -> statusText.setText(friendlyError(e)));
-            }
-            ui.postDelayed(this::fetchFrame, 300);
-        });
+        return true;
     }
 
     private void resumeMachine() {
@@ -379,11 +711,89 @@ public class MainActivity extends Activity {
                 });
             } catch (Exception e) {
                 ui.post(() -> {
-                    statusText.setText(friendlyError(e));
+                    statusChip.setText(friendlyError(e));
                     refreshState();
                 });
             }
         });
+    }
+
+    // ------------------------------------------------------------ settings -
+
+    private void showSettings() {
+        int dp = (int) getResources().getDisplayMetrics().density;
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(20 * dp, 12 * dp, 20 * dp, 4 * dp);
+
+        root.addView(label("Kecepatan refresh desktop"));
+        RadioGroup intervalGroup = new RadioGroup(this);
+        intervalGroup.setOrientation(RadioGroup.HORIZONTAL);
+        int[] intervals = {600, 1200, 2500};
+        String[] intervalLabels = {"0,6 dtk", "1,2 dtk", "2,5 dtk"};
+        for (int i = 0; i < intervals.length; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setText(intervalLabels[i]);
+            rb.setId(intervals[i]);
+            rb.setChecked(intervalMs == intervals[i]);
+            intervalGroup.addView(rb);
+        }
+        root.addView(intervalGroup);
+
+        root.addView(label("Kualitas gambar"));
+        RadioGroup qualityGroup = new RadioGroup(this);
+        qualityGroup.setOrientation(RadioGroup.HORIZONTAL);
+        int[] qualities = {50, 70, 85};
+        String[] qualityLabels = {"Hemat", "Normal", "Tajam"};
+        for (int i = 0; i < qualities.length; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setText(qualityLabels[i]);
+            rb.setId(qualities[i]);
+            rb.setChecked(quality == qualities[i]);
+            qualityGroup.addView(rb);
+        }
+        root.addView(qualityGroup);
+
+        CheckBox awakeBox = new CheckBox(this);
+        awakeBox.setText("Layar HP tetap menyala saat aplikasi terbuka");
+        awakeBox.setChecked(keepAwake);
+        root.addView(awakeBox);
+
+        TextView about = label("InstaBox Desktop v1.1.0 — token tersimpan terenkripsi di HP ini, "
+                + "desktop diambil sebagai screenshot berkala dari dalam box.");
+        about.setTextSize(12);
+        root.addView(about);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Pengaturan")
+                .setView(root)
+                .setPositiveButton("Simpan", (d, which) -> {
+                    int selInterval = intervalGroup.getCheckedRadioButtonId();
+                    if (selInterval > 0) intervalMs = selInterval;
+                    int selQuality = qualityGroup.getCheckedRadioButtonId();
+                    if (selQuality > 0) quality = selQuality;
+                    keepAwake = awakeBox.isChecked();
+                    settings.edit()
+                            .putInt("intervalMs", intervalMs)
+                            .putInt("quality", quality)
+                            .putBoolean("keepAwake", keepAwake)
+                            .apply();
+                    applyKeepAwake();
+                    scheduleFrame(0);
+                    toast("Pengaturan disimpan");
+                })
+                .setNeutralButton("Tambah Akun", (d, which) -> showAddAccount())
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    private TextView label(String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(14);
+        int dp = (int) getResources().getDisplayMetrics().density;
+        tv.setPadding(0, 10 * dp, 0, 4 * dp);
+        return tv;
     }
 
     // ------------------------------------------------------------ accounts UI -
@@ -443,13 +853,9 @@ public class MainActivity extends Activity {
                 ui.post(() -> {
                     for (Store.Account a : store.list()) {
                         if (a.machineId.equals(machineId)) {
-                            store.setSelected(a.id);
-                            current = store.selected();
-                            machineState = "";
+                            selectAccount(a);
                             dialog.dismiss();
                             toast("Akun ini sudah tersimpan: " + a.displayName());
-                            updateChrome();
-                            refreshState();
                             return;
                         }
                     }
@@ -459,7 +865,10 @@ public class MainActivity extends Activity {
                         toast("Gagal menyimpan: " + e.getMessage());
                         return;
                     }
+                    connected = true;
+                    setBtnActive(btnDisconnect, false);
                     machineState = "";
+                    resetDesktop();
                     dialog.dismiss();
                     toast("Akun tersimpan: " + current.displayName());
                     updateChrome();
@@ -473,6 +882,27 @@ public class MainActivity extends Activity {
                 });
             }
         });
+    }
+
+    private void selectAccount(Store.Account account) {
+        store.setSelected(account.id);
+        current = store.selected();
+        connected = true;
+        setBtnActive(btnDisconnect, false);
+        machineState = "";
+        cooldownUntilMs = 0;
+        resetDesktop();
+        updateChrome();
+        refreshState();
+    }
+
+    private void resetDesktop() {
+        desktop.setImageBitmap(null);
+        if (lastFrame != null) {
+            lastFrame.recycle();
+            lastFrame = null;
+        }
+        resetZoom();
     }
 
     private void showAccountList() {
@@ -491,16 +921,8 @@ public class MainActivity extends Activity {
         }
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Pilih Akun (tahan lama untuk opsi)")
-                .setItems(items, (d, which) -> {
-                    Store.Account picked = accounts.get(which);
-                    store.setSelected(picked.id);
-                    current = store.selected();
-                    machineState = "";
-                    cooldownUntilMs = 0;
-                    desktop.setImageBitmap(null);
-                    updateChrome();
-                    refreshState();
-                })
+                .setItems(items, (d, which) -> selectAccount(accounts.get(which)))
+                .setPositiveButton("+ Tambah Akun", (d, which) -> showAddAccount())
                 .setNegativeButton("Tutup", null)
                 .create();
         dialog.setOnShowListener(d -> dialog.getListView().setOnItemLongClickListener((parent, view, pos, id) -> {
@@ -547,7 +969,7 @@ public class MainActivity extends Activity {
                     store.remove(account.id);
                     current = store.selected();
                     machineState = "";
-                    desktop.setImageBitmap(null);
+                    resetDesktop();
                     updateChrome();
                     refreshState();
                 })
@@ -559,7 +981,6 @@ public class MainActivity extends Activity {
 
     private void updateChrome() {
         if (current == null) {
-            btnAccount.setText("Pilih akun ▾");
             overlay.setVisibility(View.VISIBLE);
             overlayTitle.setText("Belum ada akun");
             overlayMsg.setText("Tambah akun InstaBox dengan menempel token API key "
@@ -567,13 +988,20 @@ public class MainActivity extends Activity {
                     + "tampilan desktop akun yang dipilih.");
             btnOverlayAction.setText("Tambah Akun");
             btnOverlayAction.setEnabled(true);
-            statusText.setText("");
+            statusChip.setText("Belum ada akun — ketuk ikon akun di kiri");
             return;
         }
-        btnAccount.setText((isRunning() ? "● " : "○ ") + current.displayName() + " ▾");
-        if (isRunning()) {
-            if (lastFrame != null) overlay.setVisibility(View.GONE);
-            else {
+        if (!connected) {
+            overlay.setVisibility(View.VISIBLE);
+            overlayTitle.setText("Terputus");
+            overlayMsg.setText("Sambungan ke " + current.displayName()
+                    + " diputus dari aplikasi. Desktop di box tetap jalan seperti biasa.");
+            btnOverlayAction.setText("Sambungkan Lagi");
+            btnOverlayAction.setEnabled(true);
+        } else if (isRunning()) {
+            if (lastFrame != null) {
+                overlay.setVisibility(View.GONE);
+            } else {
                 overlay.setVisibility(View.VISIBLE);
                 overlayTitle.setText(current.displayName());
                 overlayMsg.setText("Desktop jalan, mengambil tampilan…");
@@ -592,7 +1020,7 @@ public class MainActivity extends Activity {
     }
 
     private void updateOverlayButton() {
-        if (current == null || isRunning()) return;
+        if (current == null || !connected || isRunning()) return;
         long left = cooldownUntilMs - System.currentTimeMillis();
         if (left > 0) {
             btnOverlayAction.setEnabled(false);
@@ -613,14 +1041,15 @@ public class MainActivity extends Activity {
         if (current == null) return;
         StringBuilder sb = new StringBuilder();
         sb.append(isRunning() ? "● " : "○ ").append(current.displayName());
-        if (isRunning()) {
+        if (!connected) {
+            sb.append(" — terputus");
+        } else if (isRunning()) {
             sb.append(" — jalan");
             if (runStartedMs > 0 && maxRunMinutes > 0) {
                 long end = runStartedMs + maxRunMinutes * 60000L;
                 long left = end - System.currentTimeMillis();
                 if (left > 0) sb.append(" • sisa maks ").append(formatDuration(left));
             }
-            sb.append(" • ketuk desktop untuk klik, tahan untuk klik kanan");
         } else if (!machineState.isEmpty()) {
             sb.append(" — ").append(machineState);
             long left = cooldownUntilMs - System.currentTimeMillis();
@@ -628,8 +1057,7 @@ public class MainActivity extends Activity {
         } else {
             sb.append(" — memeriksa status…");
         }
-        statusText.setText(sb.toString());
-        btnAccount.setText((isRunning() ? "● " : "○ ") + current.displayName() + " ▾");
+        statusChip.setText(sb.toString());
     }
 
     // ------------------------------------------------------------ helpers -
