@@ -59,13 +59,25 @@
             android:paddingEnd="22dp" />
     </LinearLayout>
 
+    <!-- Collapse handle for the control bar -->
+    <TextView
+        android:id="@+id/toolbarHandle"
+        android:layout_width="20dp"
+        android:layout_height="72dp"
+        android:layout_gravity="start|center_vertical"
+        android:gravity="center"
+        android:background="@drawable/bg_toolbar"
+        android:textColor="#ffffff"
+        android:textSize="16sp"
+        android:text="‹" />
+
     <!-- Left control bar, like noVNC -->
     <LinearLayout
         android:id="@+id/toolbar"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="start|center_vertical"
-        android:layout_marginStart="6dp"
+        android:layout_marginStart="26dp"
         android:orientation="vertical"
         android:padding="4dp"
         android:background="@drawable/bg_toolbar">

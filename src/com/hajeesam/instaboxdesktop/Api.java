@@ -144,6 +144,18 @@ final class Api {
         exec(token, machineId, cmd.toString());
     }
 
+    static void mouseDown(String token, String machineId, int x, int y, int button) throws Exception {
+        exec(token, machineId, "DISPLAY=:1 xdotool mousemove " + x + " " + y + " mousedown " + button);
+    }
+
+    static void mouseMove(String token, String machineId, int x, int y) throws Exception {
+        exec(token, machineId, "DISPLAY=:1 xdotool mousemove " + x + " " + y);
+    }
+
+    static void mouseUp(String token, String machineId, int x, int y, int button) throws Exception {
+        exec(token, machineId, "DISPLAY=:1 xdotool mousemove " + x + " " + y + " mouseup " + button);
+    }
+
     static void scroll(String token, String machineId, int x, int y, boolean down) throws Exception {
         // Button 4 = wheel up, 5 = wheel down. Repeat for a useful step.
         click(token, machineId, x, y, down ? 5 : 4, 5);

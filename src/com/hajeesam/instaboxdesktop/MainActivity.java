@@ -14,7 +14,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
-import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
@@ -140,6 +139,13 @@ public class MainActivity extends Activity {
         clipText = findViewById(R.id.clipText);
 
         findViewById(R.id.btnAccount).setOnClickListener(v -> showAccountList());
+        View toolbar = findViewById(R.id.toolbar);
+        TextView handle = findViewById(R.id.toolbarHandle);
+        handle.setOnClickListener(v -> {
+            boolean show = toolbar.getVisibility() != View.VISIBLE;
+            toolbar.setVisibility(show ? View.VISIBLE : View.GONE);
+            handle.setText(show ? "‹" : "›");
+        });
         btnPan.setOnClickListener(v -> {
             panMode = !panMode;
             setBtnActive(btnPan, panMode);
@@ -229,43 +235,27 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------ touch -
 
+    // Forgiving custom tap handling: a tap counts even if the finger
+    // drifts up to 28dp (GestureDetector cancels taps after ~8dp, which
+    // made the desktop feel unclickable). Taps always click, in every
+    // mode; drag pans when zoomed/in drag mode, otherwise drags the
+    // mouse in the box (select text, move windows) like noVNC.
+    private float downX, downY, lastX, lastY;
+    private long downTime;
+    private boolean multiTouch, panning, mouseDragging, longPressFired;
+    private long lastMoveSentMs;
+    private Runnable pendingSingleTap;
+    private float pendingTapX, pendingTapY;
+    private long pendingTapTime;
+
+    private final Runnable longPressRunnable = () -> {
+        if (multiTouch || panning || mouseDragging) return;
+        longPressFired = true;
+        showTapIndicator(downX, downY);
+        tapDesktop(downX, downY, 3, 1);
+    };
+
     private void setupTouch() {
-        GestureDetector gestures = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
-            @Override
-            public boolean onDown(MotionEvent e) {
-                return true;
-            }
-
-            // Taps always click, even in drag mode — drag mode only
-            // changes what a drag does. A modal click-blocker traps users.
-            @Override
-            public boolean onSingleTapConfirmed(MotionEvent e) {
-                tapDesktop(e.getX(), e.getY(), 1, 1);
-                return true;
-            }
-
-            @Override
-            public boolean onDoubleTap(MotionEvent e) {
-                tapDesktop(e.getX(), e.getY(), 1, 2);
-                return true;
-            }
-
-            @Override
-            public void onLongPress(MotionEvent e) {
-                tapDesktop(e.getX(), e.getY(), 3, 1);
-            }
-
-            @Override
-            public boolean onScroll(MotionEvent e1, MotionEvent e2, float dx, float dy) {
-                if ((panMode || zoomed) && e2.getPointerCount() == 1) {
-                    matrix.postTranslate(-dx, -dy);
-                    clampPan();
-                    desktop.setImageMatrix(matrix);
-                    return true;
-                }
-                return false;
-            }
-        });
         ScaleGestureDetector scaler = new ScaleGestureDetector(this,
                 new ScaleGestureDetector.SimpleOnScaleGestureListener() {
                     @Override
@@ -284,9 +274,171 @@ public class MainActivity extends Activity {
                 });
         desktop.setOnTouchListener((v, event) -> {
             scaler.onTouchEvent(event);
-            gestures.onTouchEvent(event);
+            handleTouch(event);
             return true;
         });
+    }
+
+    private void handleTouch(MotionEvent e) {
+        float density = getResources().getDisplayMetrics().density;
+        float slop = 10 * density;
+        float tapTolerance = 28 * density;
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                downX = lastX = e.getX();
+                downY = lastY = e.getY();
+                downTime = System.currentTimeMillis();
+                multiTouch = false;
+                panning = false;
+                mouseDragging = false;
+                longPressFired = false;
+                ui.postDelayed(longPressRunnable, 550);
+                break;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                multiTouch = true;
+                ui.removeCallbacks(longPressRunnable);
+                cancelPendingTap();
+                if (mouseDragging) endMouseDrag(e.getX(), e.getY());
+                break;
+            case MotionEvent.ACTION_MOVE:
+                if (multiTouch || e.getPointerCount() > 1) break;
+                float dx = e.getX() - lastX;
+                float dy = e.getY() - lastY;
+                float dist = (float) Math.hypot(e.getX() - downX, e.getY() - downY);
+                if (dist > slop) ui.removeCallbacks(longPressRunnable);
+                if (panMode || zoomed) {
+                    if (dist > slop) {
+                        panning = true;
+                        matrix.postTranslate(dx, dy);
+                        clampPan();
+                        desktop.setImageMatrix(matrix);
+                    }
+                } else if (isRunning()) {
+                    if (!mouseDragging && dist > slop) {
+                        int[] start = mapTap(downX, downY);
+                        if (start != null) {
+                            mouseDragging = true;
+                            sendMouseDown(start[0], start[1]);
+                        }
+                    }
+                    if (mouseDragging) {
+                        long now = System.currentTimeMillis();
+                        if (now - lastMoveSentMs > 150) {
+                            lastMoveSentMs = now;
+                            int[] xy = mapTap(e.getX(), e.getY());
+                            if (xy != null) sendMouseMove(xy[0], xy[1]);
+                        }
+                    }
+                }
+                lastX = e.getX();
+                lastY = e.getY();
+                break;
+            case MotionEvent.ACTION_UP:
+                ui.removeCallbacks(longPressRunnable);
+                if (multiTouch) {
+                    multiTouch = false;
+                    break;
+                }
+                if (mouseDragging) {
+                    endMouseDrag(e.getX(), e.getY());
+                    break;
+                }
+                if (panning) {
+                    panning = false;
+                    break;
+                }
+                if (longPressFired) break;
+                long duration = System.currentTimeMillis() - downTime;
+                float upDist = (float) Math.hypot(e.getX() - downX, e.getY() - downY);
+                if (duration <= 600 && upDist <= tapTolerance) {
+                    onTap(e.getX(), e.getY());
+                }
+                break;
+            case MotionEvent.ACTION_CANCEL:
+                ui.removeCallbacks(longPressRunnable);
+                cancelPendingTap();
+                if (mouseDragging) endMouseDrag(e.getX(), e.getY());
+                panning = false;
+                multiTouch = false;
+                break;
+        }
+    }
+
+    private void onTap(float x, float y) {
+        showTapIndicator(x, y);
+        float density = getResources().getDisplayMetrics().density;
+        long now = System.currentTimeMillis();
+        if (pendingSingleTap != null && now - pendingTapTime <= 400
+                && Math.hypot(x - pendingTapX, y - pendingTapY) <= 40 * density) {
+            cancelPendingTap();
+            tapDesktop(x, y, 1, 2);
+            return;
+        }
+        pendingTapX = x;
+        pendingTapY = y;
+        pendingTapTime = now;
+        pendingSingleTap = () -> {
+            pendingSingleTap = null;
+            tapDesktop(x, y, 1, 1);
+        };
+        ui.postDelayed(pendingSingleTap, 280);
+    }
+
+    private void cancelPendingTap() {
+        if (pendingSingleTap != null) {
+            ui.removeCallbacks(pendingSingleTap);
+            pendingSingleTap = null;
+        }
+    }
+
+    private void sendMouseDown(int x, int y) {
+        if (current == null) return;
+        final Store.Account acc = current;
+        controlIo.execute(() -> {
+            try {
+                Api.mouseDown(store.token(acc), acc.machineId, x, y, 1);
+            } catch (Exception e) {
+                ui.post(() -> statusChip.setText(friendlyError(e)));
+            }
+        });
+    }
+
+    private void sendMouseMove(int x, int y) {
+        if (current == null) return;
+        final Store.Account acc = current;
+        controlIo.execute(() -> {
+            try {
+                Api.mouseMove(store.token(acc), acc.machineId, x, y);
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private void endMouseDrag(float viewX, float viewY) {
+        mouseDragging = false;
+        if (current == null) return;
+        int[] xy = mapTapClamped(viewX, viewY);
+        final Store.Account acc = current;
+        controlIo.execute(() -> {
+            try {
+                Api.mouseUp(store.token(acc), acc.machineId, xy[0], xy[1], 1);
+            } catch (Exception e) {
+                ui.post(() -> statusChip.setText(friendlyError(e)));
+            }
+            ui.postDelayed(this::fetchFrame, 300);
+        });
+    }
+
+    private int[] mapTapClamped(float viewX, float viewY) {
+        Matrix inv = new Matrix();
+        int bw = lastFrame != null ? lastFrame.getWidth() : DESKTOP_W;
+        int bh = lastFrame != null ? lastFrame.getHeight() : DESKTOP_H;
+        if (!matrix.invert(inv)) return new int[]{DESKTOP_W / 2, DESKTOP_H / 2};
+        float[] pts = {viewX, viewY};
+        inv.mapPoints(pts);
+        float cx = Math.max(0, Math.min(bw, pts[0]));
+        float cy = Math.max(0, Math.min(bh, pts[1]));
+        return new int[]{(int) (cx * DESKTOP_W / bw), (int) (cy * DESKTOP_H / bh)};
     }
 
     private float currentScale() {
@@ -626,10 +778,14 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------ control -
 
     private void tapDesktop(float viewX, float viewY, int button, int repeat) {
-        if (current == null || !isRunning()) return;
+        if (current == null || !isRunning()) {
+            toast(current == null ? "Belum ada akun"
+                    : !connected ? "Terputus — ketuk ikon daya untuk menyambung lagi"
+                    : "Desktop belum jalan — tunggu atau ketuk Resume");
+            return;
+        }
         int[] xy = mapTap(viewX, viewY);
         if (xy == null) return;
-        showTapIndicator(viewX, viewY);
         final Store.Account acc = current;
         final boolean ctrl = modCtrl;
         final boolean alt = modAlt;
@@ -791,7 +947,7 @@ public class MainActivity extends Activity {
         awakeBox.setChecked(keepAwake);
         root.addView(awakeBox);
 
-        TextView about = label("InstaBox Desktop v1.1.1 — token tersimpan terenkripsi di HP ini, "
+        TextView about = label("InstaBox Desktop v1.2.0 — token tersimpan terenkripsi di HP ini, "
                 + "desktop diambil sebagai screenshot berkala dari dalam box.");
         about.setTextSize(12);
         root.addView(about);

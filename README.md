@@ -58,8 +58,12 @@ resume sleeping machines without opening a browser.
   - ⚙ **Settings** — refresh speed, image quality, keep screen awake.
   - ⏻ **Disconnect** — stop watching without touching the machine;
     reconnect in one tap.
-- **Touch control** — tap to click, double-tap to double-click, long-press
-  for right click, pinch to zoom, drag to pan when zoomed.
+- **Touch control** — tap to click (forgiving: finger drift up to 28dp
+  still counts, with a green ring showing where the tap landed),
+  double-tap to double-click, long-press for right click, pinch to zoom,
+  drag to pan when zoomed, and one-finger drag at fit scale drags the
+  mouse in the box (select text, move windows) like noVNC. The control
+  bar collapses with its edge handle when it covers what you want to tap.
 - **Sleep-aware** — machines auto-suspend after 30 minutes idle and cool
   down after their max run. The app shows the state, the remaining run
   time or cooldown countdown, and a one-tap **Resume** button.
