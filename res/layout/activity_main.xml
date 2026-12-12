@@ -1,0 +1,218 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="#0b1020">
+
+    <!-- Top bar: account switcher + add -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:padding="8dp"
+        android:gravity="center_vertical">
+
+        <Button
+            android:id="@+id/btnAccount"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="@drawable/bg_button"
+            android:textColor="#ffffff"
+            android:text="Pilih akun ▾"
+            android:textAllCaps="false"
+            android:gravity="start|center_vertical"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp" />
+
+        <Button
+            android:id="@+id/btnRefresh"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_button"
+            android:textColor="#ffffff"
+            android:text="⟳"
+            android:textAllCaps="false" />
+
+        <Button
+            android:id="@+id/btnAdd"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_accent"
+            android:textColor="#ffffff"
+            android:text="+ Akun"
+            android:textAllCaps="false" />
+    </LinearLayout>
+
+    <!-- Desktop area -->
+    <FrameLayout
+        android:id="@+id/desktopWrap"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="#000000">
+
+        <ImageView
+            android:id="@+id/desktop"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitCenter"
+            android:contentDescription="Tampilan desktop InstaBox" />
+
+        <LinearLayout
+            android:id="@+id/overlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:gravity="center"
+            android:padding="24dp"
+            android:background="#cc0b1020">
+
+            <TextView
+                android:id="@+id/overlayTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="#ffffff"
+                android:textSize="20sp"
+                android:textStyle="bold"
+                android:gravity="center"
+                android:text="Belum ada akun" />
+
+            <TextView
+                android:id="@+id/overlayMsg"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:textColor="#cbd5e1"
+                android:textSize="14sp"
+                android:gravity="center"
+                android:text="Tambah akun InstaBox dengan menempel token API key dari dashboard InstaBox." />
+
+            <Button
+                android:id="@+id/btnOverlayAction"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="18dp"
+                android:background="@drawable/bg_accent"
+                android:textColor="#ffffff"
+                android:text="Tambah Akun"
+                android:textAllCaps="false"
+                android:paddingStart="22dp"
+                android:paddingEnd="22dp" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- Status line -->
+    <TextView
+        android:id="@+id/statusText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="2dp"
+        android:textColor="#94a3b8"
+        android:textSize="13sp"
+        android:text="" />
+
+    <!-- Typing + keys -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:padding="8dp"
+        android:gravity="center_vertical">
+
+        <EditText
+            android:id="@+id/inputText"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="@drawable/bg_input"
+            android:textColor="#ffffff"
+            android:textColorHint="#64748b"
+            android:hint="Ketik untuk dikirim ke desktop…"
+            android:inputType="text"
+            android:imeOptions="actionSend"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:paddingTop="10dp"
+            android:paddingBottom="10dp" />
+
+        <Button
+            android:id="@+id/btnSend"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_accent"
+            android:textColor="#ffffff"
+            android:text="Kirim"
+            android:textAllCaps="false" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="10dp">
+
+        <Button
+            android:id="@+id/btnEnter"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="@drawable/bg_button"
+            android:textColor="#ffffff"
+            android:text="Enter"
+            android:textAllCaps="false" />
+
+        <Button
+            android:id="@+id/btnTab"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_button"
+            android:textColor="#ffffff"
+            android:text="Tab"
+            android:textAllCaps="false" />
+
+        <Button
+            android:id="@+id/btnEsc"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_button"
+            android:textColor="#ffffff"
+            android:text="Esc"
+            android:textAllCaps="false" />
+
+        <Button
+            android:id="@+id/btnScrollUp"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_button"
+            android:textColor="#ffffff"
+            android:text="▲ Scroll"
+            android:textAllCaps="false" />
+
+        <Button
+            android:id="@+id/btnScrollDown"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_button"
+            android:textColor="#ffffff"
+            android:text="▼ Scroll"
+            android:textAllCaps="false" />
+    </LinearLayout>
+</LinearLayout>

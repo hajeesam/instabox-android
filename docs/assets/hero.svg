@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360" role="img" aria-label="InstaBox Desktop for Android — all your InstaBox accounts by token, main screen is the live desktop.">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1020"/>
+      <stop offset="1" stop-color="#14213d"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22c55e"/>
+      <stop offset="1" stop-color="#38bdf8"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="360" fill="url(#bg)"/>
+  <rect x="0" y="0" width="1280" height="6" fill="url(#accent)"/>
+  <text x="64" y="104" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="64" font-weight="800" fill="#ffffff">InstaBox Desktop</text>
+  <text x="64" y="150" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="26" fill="#cbd5e1">All your InstaBox accounts, stored by token. Main screen: the live desktop.</text>
+  <text x="64" y="188" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="22" fill="#94a3b8">Android app · tap to click · type from your phone · resume in one tap</text>
+
+  <g font-family="Segoe UI, Helvetica, Arial, sans-serif">
+    <rect x="64" y="228" width="352" height="92" rx="14" fill="#22c55e" fill-opacity="0.12" stroke="#22c55e" stroke-opacity="0.55"/>
+    <text x="88" y="266" font-size="21" font-weight="700" fill="#ffffff">Token vault</text>
+    <text x="88" y="298" font-size="20" fill="#cbd5e1">AES-256-GCM, on-device only</text>
+
+    <rect x="464" y="228" width="352" height="92" rx="14" fill="#38bdf8" fill-opacity="0.12" stroke="#38bdf8" stroke-opacity="0.55"/>
+    <text x="488" y="266" font-size="21" font-weight="700" fill="#ffffff">Live desktop</text>
+    <text x="488" y="298" font-size="20" fill="#cbd5e1">~80 KB frames, tap = click</text>
+
+    <rect x="864" y="228" width="352" height="92" rx="14" fill="#f59e0b" fill-opacity="0.12" stroke="#f59e0b" stroke-opacity="0.55"/>
+    <text x="888" y="266" font-size="21" font-weight="700" fill="#ffffff">Sleep &amp; cooldown</text>
+    <text x="888" y="298" font-size="20" fill="#cbd5e1">status, countdown, Resume</text>
+  </g>
+</svg>
