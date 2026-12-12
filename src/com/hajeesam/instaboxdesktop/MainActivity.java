@@ -287,29 +287,7 @@ public class MainActivity extends Activity {
         ws.setUseWideViewPort(true);
         ws.setBuiltInZoomControls(true);
         ws.setDisplayZoomControls(false);
-        webView.setWebViewClient(new WebViewClient() {
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                // Pin the noVNC control bar open: in a phone WebView it
-                // collapses to an edge handle that is hard to open, so
-                // the drag/keyboard/clipboard/settings tools look missing.
-                String js = "(function(){"
-                        + "var css='[id*=control_bar]{left:0!important;transform:none!important;"
-                        + "opacity:1!important;visibility:visible!important;display:block!important}"
-                        + "[id*=control_bar_anchor]{display:none!important}';"
-                        + "var st=document.createElement('style');st.textContent=css;"
-                        + "document.head.appendChild(st);"
-                        + "var a=document.querySelector('[id*=control_bar_anchor]');"
-                        + "if(a){a.click();}"
-                        + "var bars=document.querySelectorAll('[id*=control_bar]');"
-                        + "bars.forEach(function(b){b.classList.remove('noVNC_hidden');"
-                        + "b.style.left='0';b.style.transform='none';});"
-                        + "})()";
-                view.evaluateJavascript(js, null);
-                ui.postDelayed(() -> view.evaluateJavascript(js, null), 2000);
-                ui.postDelayed(() -> view.evaluateJavascript(js, null), 5000);
-            }
-        });
+        webView.setWebViewClient(new WebViewClient());
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onProgressChanged(WebView view, int p) {
@@ -350,7 +328,28 @@ public class MainActivity extends Activity {
             b.setOnClickListener(v -> toolAction(action));
             tools.addView(b);
         }
+        Button handle = button("‹", false);
+        handle.setTextSize(18);
+        FrameLayout.LayoutParams handleLp = new FrameLayout.LayoutParams(dp(28), dp(56));
+        handleLp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
+        handle.setLayoutParams(handleLp);
+        handle.setVisibility(View.GONE);
+        handle.setOnClickListener(v -> {
+            tools.setVisibility(View.VISIBLE);
+            handle.setVisibility(View.GONE);
+        });
+        Button collapse = button("›", false);
+        collapse.setTextSize(18);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(48), dp(36));
+        collapse.setLayoutParams(clp);
+        collapse.setOnClickListener(v -> {
+            tools.setVisibility(View.GONE);
+            showPanel(null);
+            handle.setVisibility(View.VISIBLE);
+        });
+        tools.addView(collapse, 0);
         frame.addView(tools);
+        frame.addView(handle);
 
         toolPanel = new LinearLayout(this);
         toolPanel.setOrientation(LinearLayout.VERTICAL);
