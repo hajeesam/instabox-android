@@ -294,6 +294,17 @@
                     android:textAllCaps="false" />
 
                 <Button
+                    android:id="@+id/btnClipGet"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_button"
+                    android:textColor="#ffffff"
+                    android:text="Ambil dari Desktop"
+                    android:textAllCaps="false" />
+
+                <Button
                     android:id="@+id/btnClipClear"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"

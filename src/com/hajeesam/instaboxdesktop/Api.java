@@ -104,6 +104,13 @@ final class Api {
         return getJson(token, "/v1/machines");
     }
 
+    /** Desktop lifecycle: action status | install | start. */
+    static JSONObject desktopAction(String token, String machineId, String action) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("action", action);
+        return postJson(token, "/v1/machines/" + machineId + "/desktop", body, null);
+    }
+
     static void resume(String token, String machineId) throws Exception {
         Map<String, String> headers = new java.util.HashMap<>();
         headers.put("Idempotency-Key", UUID.randomUUID().toString());

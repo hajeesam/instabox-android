@@ -111,6 +111,12 @@ public class MainActivity extends Activity {
 
     private int intervalMs = 900;
     private int quality = 55;
+    private boolean useVnc = true;
+    private RfbClient rfb;
+    private volatile boolean vncActive;
+    private long vncRetryAfterMs;
+    private String lastBoxClipboard;
+    private long lastInvalidateMs;
     private boolean keepAwake = true;
 
     // ------------------------------------------------------------ lifecycle -
@@ -126,6 +132,7 @@ public class MainActivity extends Activity {
         // Migrate old slow defaults (v1.2.x) to the faster pipeline.
         if (intervalMs == 1200) intervalMs = 900;
         if (quality == 70) quality = 55;
+        useVnc = settings.getBoolean("useVnc", true);
         keepAwake = settings.getBoolean("keepAwake", true);
 
         desktop = findViewById(R.id.desktop);
@@ -193,6 +200,16 @@ public class MainActivity extends Activity {
         findViewById(R.id.btnClipPaste).setOnClickListener(v -> pasteFromPhone());
         findViewById(R.id.btnClipType).setOnClickListener(v -> typeClipboardText());
         findViewById(R.id.btnClipClear).setOnClickListener(v -> clipText.setText(""));
+        findViewById(R.id.btnClipGet).setOnClickListener(v -> {
+            if (lastBoxClipboard == null) {
+                toast("Belum ada clipboard dari desktop. Copy teks di desktop saat mode VNC aktif.");
+            } else {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(ClipData.newPlainText("instabox", lastBoxClipboard));
+                clipText.setText(lastBoxClipboard);
+                toast("Clipboard desktop tersalin ke HP");
+            }
+        });
 
         buildExtraKeys();
         setupTouch();
@@ -220,6 +237,7 @@ public class MainActivity extends Activity {
         super.onResume();
         resumed = true;
         applyKeepAwake();
+        if (rfb != null) rfb.setPaused(false);
         refreshState();
         scheduleFrame(0);
         ui.postDelayed(stateLoop, 15000);
@@ -230,6 +248,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         resumed = false;
+        if (rfb != null) rfb.setPaused(true);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         ui.removeCallbacks(frameLoop);
         ui.removeCallbacks(stateLoop);
@@ -331,7 +350,7 @@ public class MainActivity extends Activity {
                     }
                     if (mouseDragging) {
                         long now = System.currentTimeMillis();
-                        if (now - lastMoveSentMs > 150) {
+                        if (now - lastMoveSentMs > (vncActive ? 40 : 150)) {
                             lastMoveSentMs = now;
                             int[] xy = mapTap(e.getX(), e.getY());
                             if (xy != null) sendMouseMove(xy[0], xy[1]);
@@ -400,6 +419,10 @@ public class MainActivity extends Activity {
     }
 
     private void sendMouseDown(int x, int y) {
+        if (vncActive && rfb != null) {
+            rfb.pointer(x, y, 1);
+            return;
+        }
         if (current == null) return;
         final Store.Account acc = current;
         controlIo.execute(() -> {
@@ -412,6 +435,10 @@ public class MainActivity extends Activity {
     }
 
     private void sendMouseMove(int x, int y) {
+        if (vncActive && rfb != null) {
+            rfb.pointer(x, y, 1);
+            return;
+        }
         if (current == null) return;
         final Store.Account acc = current;
         controlIo.execute(() -> {
@@ -426,6 +453,10 @@ public class MainActivity extends Activity {
         mouseDragging = false;
         if (current == null) return;
         int[] xy = mapTapClamped(viewX, viewY);
+        if (vncActive && rfb != null) {
+            rfb.pointer(xy[0], xy[1], 0);
+            return;
+        }
         final Store.Account acc = current;
         final int q = quality;
         controlIo.execute(() -> {
@@ -655,6 +686,7 @@ public class MainActivity extends Activity {
             refreshState();
             scheduleFrame(0);
         } else {
+            stopVnc();
             ui.removeCallbacks(frameLoop);
             toast("Terputus. Ketuk ikon daya untuk menyambung lagi.");
         }
@@ -714,7 +746,12 @@ public class MainActivity extends Activity {
                     String name = found.optString("name", "");
                     if (!name.isEmpty()) current.machineName = name;
                     updateChrome();
-                    if (isRunning()) scheduleFrame(0);
+                    if (isRunning()) {
+                        maybeStartVnc();
+                        scheduleFrame(0);
+                    } else if (vncActive) {
+                        stopVnc();
+                    }
                 });
             } catch (Exception e) {
                 ui.post(() -> {
@@ -748,6 +785,7 @@ public class MainActivity extends Activity {
 
     /** Show a JPEG frame returned by screenshot or by an action. */
     private void showFrame(byte[] jpg, Store.Account acc) {
+        if (vncActive) return;
         if (jpg == null || current == null || !acc.id.equals(current.id)) return;
         Bitmap bmp = BitmapFactory.decodeByteArray(jpg, 0, jpg.length);
         if (bmp == null) return;
@@ -761,6 +799,10 @@ public class MainActivity extends Activity {
     }
 
     private void fetchFrame() {
+        if (vncActive) {
+            scheduleFrame(2000);
+            return;
+        }
         if (current == null || !isRunning()) return;
         if (frameInFlight) {
             scheduleFrame(300);
@@ -808,6 +850,19 @@ public class MainActivity extends Activity {
         }
         int[] xy = mapTap(viewX, viewY);
         if (xy == null) return;
+        if (vncActive && rfb != null) {
+            int mask = button == 3 ? 4 : 1;
+            if (modCtrl) rfb.key(0xffe3, true);
+            if (modAlt) rfb.key(0xffe9, true);
+            for (int i = 0; i < repeat; i++) {
+                rfb.pointer(xy[0], xy[1], mask);
+                rfb.pointer(xy[0], xy[1], 0);
+            }
+            if (modAlt) rfb.key(0xffe9, false);
+            if (modCtrl) rfb.key(0xffe3, false);
+            clearModifiers();
+            return;
+        }
         final Store.Account acc = current;
         final boolean ctrl = modCtrl;
         final boolean alt = modAlt;
@@ -863,6 +918,11 @@ public class MainActivity extends Activity {
     }
 
     private void typeIntoBox(String text) {
+        if (vncActive && rfb != null) {
+            rfb.sendClipboard(text);
+            rfb.typeText(text);
+            return;
+        }
         final Store.Account acc = current;
         final int q = quality;
         controlIo.execute(() -> {
@@ -896,6 +956,10 @@ public class MainActivity extends Activity {
 
     private void sendKey(String keysym) {
         if (!requireRunning()) return;
+        if (vncActive && rfb != null) {
+            sendKeyVnc(keysym);
+            return;
+        }
         final Store.Account acc = current;
         final int q = quality;
         controlIo.execute(() -> {
@@ -942,6 +1006,138 @@ public class MainActivity extends Activity {
         });
     }
 
+
+    // ---------------------------------------------------------------- VNC -
+
+    private void maybeStartVnc() {
+        if (!useVnc || vncActive || rfb != null || current == null || !isRunning()) return;
+        if (System.currentTimeMillis() < vncRetryAfterMs) return;
+        final Store.Account acc = current;
+        final RfbClient[] holder = new RfbClient[1];
+        RfbClient client = new RfbClient(new RfbClient.Listener() {
+            @Override
+            public void onFramebuffer(Bitmap bitmap) {
+                ui.post(() -> {
+                    if (current == null || !acc.id.equals(current.id)) return;
+                    lastFrame = bitmap;
+                    desktop.setImageBitmap(bitmap);
+                    if (!zoomed) fitMatrix();
+                    overlay.setVisibility(View.GONE);
+                    vncActive = true;
+                    updateChrome();
+                });
+            }
+
+            @Override
+            public void onUpdate() {
+                long now = System.currentTimeMillis();
+                if (now - lastInvalidateMs < 33) return;
+                lastInvalidateMs = now;
+                ui.post(() -> desktop.invalidate());
+            }
+
+            @Override
+            public void onClipboard(String text) {
+                lastBoxClipboard = text;
+            }
+
+            @Override
+            public void onClosed(String reason) {
+                ui.post(() -> {
+                    if (rfb == holder[0]) rfb = null;
+                    boolean wasActive = vncActive;
+                    vncActive = false;
+                    vncRetryAfterMs = System.currentTimeMillis() + 15000;
+                    if (wasActive && connected && current != null && acc.id.equals(current.id)) {
+                        statusChip.setText(reason + " — mode screenshot");
+                        refreshState();
+                        scheduleFrame(0);
+                    }
+                    updateChrome();
+                });
+            }
+        });
+        holder[0] = client;
+        rfb = client;
+        new Thread(() -> {
+            try {
+                String token = store.token(acc);
+                boolean ok = client.connect(token, acc.machineId);
+                if (!ok && client.httpStatus == 409) {
+                    // Desktop not started yet: start it, then retry once.
+                    Api.desktopAction(token, acc.machineId, "start");
+                    ok = client.connect(token, acc.machineId);
+                }
+                if (!ok) {
+                    ui.post(() -> {
+                        if (rfb == client) rfb = null;
+                        vncRetryAfterMs = System.currentTimeMillis() + 60000;
+                        statusChip.setText("VNC gagal (" + client.httpStatus
+                                + "), memakai mode screenshot");
+                        scheduleFrame(0);
+                    });
+                }
+            } catch (Exception e) {
+                ui.post(() -> {
+                    if (rfb == client) rfb = null;
+                    vncRetryAfterMs = System.currentTimeMillis() + 60000;
+                    statusChip.setText("VNC gagal: " + friendlyError(e)
+                            + " — mode screenshot");
+                    scheduleFrame(0);
+                });
+            }
+        }, "vnc-connect").start();
+    }
+
+    private void stopVnc() {
+        if (rfb != null) {
+            rfb.close();
+            rfb = null;
+        }
+        vncActive = false;
+    }
+
+    private void sendKeyVnc(String keysym) {
+        if (modCtrl) rfb.key(0xffe3, true);
+        if (modAlt) rfb.key(0xffe9, true);
+        if (keysym.startsWith("ctrl+")) {
+            rfb.key(0xffe3, true);
+            rfb.keyTap(keysym.charAt(5));
+            rfb.key(0xffe3, false);
+        } else {
+            rfb.keyTap(keysymCode(keysym));
+        }
+        if (modAlt) rfb.key(0xffe9, false);
+        if (modCtrl) rfb.key(0xffe3, false);
+        clearModifiers();
+    }
+
+    private int keysymCode(String name) {
+        switch (name) {
+            case "Escape": return 0xff1b;
+            case "Tab": return 0xff09;
+            case "Return": return 0xff0d;
+            case "BackSpace": return 0xff08;
+            case "Delete": return 0xffff;
+            case "Left": return 0xff51;
+            case "Up": return 0xff52;
+            case "Right": return 0xff53;
+            case "Down": return 0xff54;
+            case "Home": return 0xff50;
+            case "End": return 0xff57;
+            case "Prior": return 0xff55;
+            case "Next": return 0xff56;
+            default:
+                if (name.startsWith("F") && name.length() <= 3) {
+                    try {
+                        int n = Integer.parseInt(name.substring(1));
+                        if (n >= 1 && n <= 12) return 0xffbe + n - 1;
+                    } catch (NumberFormatException ignored) {}
+                }
+                return name.isEmpty() ? 0 : name.charAt(0);
+        }
+    }
+
     // ------------------------------------------------------------ settings -
 
     private void showSettings() {
@@ -978,12 +1174,17 @@ public class MainActivity extends Activity {
         }
         root.addView(qualityGroup);
 
+        CheckBox vncBox = new CheckBox(this);
+        vncBox.setText("Mode VNC cepat (disarankan) — matikan untuk mode screenshot");
+        vncBox.setChecked(useVnc);
+        root.addView(vncBox);
+
         CheckBox awakeBox = new CheckBox(this);
         awakeBox.setText("Layar HP tetap menyala saat aplikasi terbuka");
         awakeBox.setChecked(keepAwake);
         root.addView(awakeBox);
 
-        TextView about = label("InstaBox Desktop v1.3.0 — token tersimpan terenkripsi di HP ini, "
+        TextView about = label("InstaBox Desktop v1.4.0 — token tersimpan terenkripsi di HP ini, "
                 + "desktop diambil sebagai screenshot berkala dari dalam box.");
         about.setTextSize(12);
         root.addView(about);
@@ -997,10 +1198,22 @@ public class MainActivity extends Activity {
                     int selQuality = qualityGroup.getCheckedRadioButtonId();
                     if (selQuality > 0) quality = selQuality;
                     keepAwake = awakeBox.isChecked();
+                    boolean newUseVnc = vncBox.isChecked();
+                    if (newUseVnc != useVnc) {
+                        useVnc = newUseVnc;
+                        vncRetryAfterMs = 0;
+                        if (useVnc) {
+                            maybeStartVnc();
+                        } else {
+                            stopVnc();
+                            scheduleFrame(0);
+                        }
+                    }
                     settings.edit()
                             .putInt("intervalMs", intervalMs)
                             .putInt("quality", quality)
                             .putBoolean("keepAwake", keepAwake)
+                            .putBoolean("useVnc", useVnc)
                             .apply();
                     applyKeepAwake();
                     scheduleFrame(0);
@@ -1109,6 +1322,9 @@ public class MainActivity extends Activity {
     }
 
     private void selectAccount(Store.Account account) {
+        stopVnc();
+        vncRetryAfterMs = 0;
+        lastBoxClipboard = null;
         store.setSelected(account.id);
         current = store.selected();
         connected = true;
@@ -1270,7 +1486,7 @@ public class MainActivity extends Activity {
         if (!connected) {
             sb.append(" — terputus");
         } else if (isRunning()) {
-            sb.append(" — jalan");
+            sb.append(vncActive ? " — jalan • VNC" : " — jalan");
             if (runStartedMs > 0 && maxRunMinutes > 0) {
                 long end = runStartedMs + maxRunMinutes * 60000L;
                 long left = end - System.currentTimeMillis();

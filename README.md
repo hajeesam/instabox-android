@@ -76,13 +76,17 @@ resume sleeping machines without opening a browser.
 
 ## How the desktop view works
 
-The InstaBox API has no desktop or VNC endpoint, and each box's VNC port
-is localhost-only. What the API does have is `exec` (run a command in the
-box), and each box runs an Xvnc desktop (resolution varies per box —
-1920×1080 landscape, 800×1512 portrait, …) with `scrot` and `xdotool`
-installed. Measured on a real box, the screenshot itself takes ~10 ms
-in-box; latency is the API round trip. So the pipeline is built to spend
-as few round trips as possible:
+Since v1.4.0 the app speaks real VNC. The API has an official desktop
+endpoint — `GET /v1/machines/{id}/vnc` upgrades to a WebSocket carrying
+the RFB stream (API key with `machines:write`, same token as everything
+else; `POST /v1/machines/{id}/desktop` starts the desktop when needed).
+The app contains a from-scratch RFB client (ZRLE/CopyRect/Raw decoding,
+pointer/key/clipboard input), so the desktop streams incrementally like
+noVNC instead of polling screenshots. Verified live against a real box:
+RFB 003.008, ZRLE full frame 137 KB, then tiny incremental rects.
+
+The screenshot pipeline below remains as automatic fallback (and a
+settings toggle):
 
 ```mermaid
 sequenceDiagram
@@ -100,12 +104,10 @@ sequenceDiagram
 
 One request per frame, and every click/key/type returns a fresh frame
 showing its effect in that same request, so feedback costs a single
-round trip. Honest limit: this is still not VNC — expect roughly 1–3 fps
-depending on your network, versus VNC's fluid stream. For heavy GUI work
-the dashboard VNC view is smoother; for "is it running, what's on screen,
-click that, type this" across all your accounts from one app, this is
-exactly enough. (Never use `xdotool mousemove --sync` in this pipeline:
-measured ~15 s stall in-box when the pointer is over a Chrome window.)
+round trip. In screenshot mode expect roughly 1–3 fps depending on your
+network; VNC mode is the fluid one. (Never use
+`xdotool mousemove --sync` in this pipeline: measured ~15 s stall in-box
+when the pointer is over a Chrome window.)
 
 ## Install
 
