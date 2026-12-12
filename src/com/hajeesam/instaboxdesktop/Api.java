@@ -115,12 +115,24 @@ final class Api {
     static JSONObject exec(String token, String machineId, String cmd) throws Exception {
         JSONObject body = new JSONObject();
         body.put("cmd", cmd);
-        return postJson(token, "/v1/machines/" + machineId + "/exec", body, null);
+        JSONObject r = postJson(token, "/v1/machines/" + machineId + "/exec", body, null);
+        // Surface box-side failures (missing xdotool, wrong DISPLAY, ...)
+        // instead of silently pretending the command worked.
+        if (r.optBoolean("timedOut")) throw new Exception("Perintah di box timeout");
+        if (r.optBoolean("oomKilled")) throw new Exception("Box kehabisan memori (OOM)");
+        int exit = r.optInt("exitCode", 0);
+        if (exit != 0) {
+            String err = r.optString("stderr").trim();
+            throw new Exception("Perintah di box gagal (" + exit + ")"
+                    + (err.isEmpty() ? "" : ": " + err));
+        }
+        return r;
     }
 
     /** One desktop frame as JPEG bytes (1920x1080, ~80 KB at quality 70). */
     static byte[] screenshot(String token, String machineId, int quality) throws Exception {
-        JSONObject r = exec(token, machineId, "DISPLAY=:1 scrot -o -q " + quality + " /tmp/shot.jpg");
+        // -p includes the mouse cursor so taps visibly move it, like VNC.
+        JSONObject r = exec(token, machineId, "DISPLAY=:1 scrot -p -o -q " + quality + " /tmp/shot.jpg");
         if (r.optInt("exitCode", -1) != 0) {
             throw new Exception("scrot gagal: " + r.optString("stderr"));
         }
@@ -137,7 +149,7 @@ final class Api {
         StringBuilder cmd = new StringBuilder("DISPLAY=:1 xdotool");
         if (ctrl) cmd.append(" keydown ctrl");
         if (alt) cmd.append(" keydown alt");
-        cmd.append(" mousemove ").append(x).append(' ').append(y);
+        cmd.append(" mousemove --sync ").append(x).append(' ').append(y);
         cmd.append(repeat > 1 ? " click --repeat " + repeat + " " + button : " click " + button);
         if (alt) cmd.append(" keyup alt");
         if (ctrl) cmd.append(" keyup ctrl");
@@ -145,15 +157,15 @@ final class Api {
     }
 
     static void mouseDown(String token, String machineId, int x, int y, int button) throws Exception {
-        exec(token, machineId, "DISPLAY=:1 xdotool mousemove " + x + " " + y + " mousedown " + button);
+        exec(token, machineId, "DISPLAY=:1 xdotool mousemove --sync " + x + " " + y + " mousedown " + button);
     }
 
     static void mouseMove(String token, String machineId, int x, int y) throws Exception {
-        exec(token, machineId, "DISPLAY=:1 xdotool mousemove " + x + " " + y);
+        exec(token, machineId, "DISPLAY=:1 xdotool mousemove --sync " + x + " " + y);
     }
 
     static void mouseUp(String token, String machineId, int x, int y, int button) throws Exception {
-        exec(token, machineId, "DISPLAY=:1 xdotool mousemove " + x + " " + y + " mouseup " + button);
+        exec(token, machineId, "DISPLAY=:1 xdotool mousemove --sync " + x + " " + y + " mouseup " + button);
     }
 
     static void scroll(String token, String machineId, int x, int y, boolean down) throws Exception {

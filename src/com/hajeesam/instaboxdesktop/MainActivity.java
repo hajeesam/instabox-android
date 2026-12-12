@@ -52,8 +52,13 @@ import java.util.concurrent.Executors;
  * Pinch to zoom, drag to pan when zoomed or in drag mode.
  */
 public class MainActivity extends Activity {
-    private static final int DESKTOP_W = 1920;
-    private static final int DESKTOP_H = 1080;
+    // Fallback only before the first frame arrives. Real desktop size
+    // varies per box (1920x1080 landscape, 800x1512 portrait, ...) and
+    // is taken from the screenshot bitmap: bitmap pixels ARE desktop
+    // pixels. Hardcoding 1920x1080 sent taps off-screen on portrait
+    // boxes — the "cannot click at all" bug.
+    private static final int FALLBACK_W = 1920;
+    private static final int FALLBACK_H = 1080;
 
     private Store store;
     private SharedPreferences settings;
@@ -431,14 +436,15 @@ public class MainActivity extends Activity {
 
     private int[] mapTapClamped(float viewX, float viewY) {
         Matrix inv = new Matrix();
-        int bw = lastFrame != null ? lastFrame.getWidth() : DESKTOP_W;
-        int bh = lastFrame != null ? lastFrame.getHeight() : DESKTOP_H;
-        if (!matrix.invert(inv)) return new int[]{DESKTOP_W / 2, DESKTOP_H / 2};
+        int bw = lastFrame != null ? lastFrame.getWidth() : FALLBACK_W;
+        int bh = lastFrame != null ? lastFrame.getHeight() : FALLBACK_H;
+        if (!matrix.invert(inv)) return new int[]{FALLBACK_W / 2, FALLBACK_H / 2};
         float[] pts = {viewX, viewY};
         inv.mapPoints(pts);
         float cx = Math.max(0, Math.min(bw, pts[0]));
         float cy = Math.max(0, Math.min(bh, pts[1]));
-        return new int[]{(int) (cx * DESKTOP_W / bw), (int) (cy * DESKTOP_H / bh)};
+        // Bitmap pixels are desktop pixels, whatever the box resolution.
+        return new int[]{(int) cx, (int) cy};
     }
 
     private float currentScale() {
@@ -451,8 +457,8 @@ public class MainActivity extends Activity {
         int vw = desktop.getWidth();
         int vh = desktop.getHeight();
         if (vw == 0 || vh == 0) return;
-        int bw = lastFrame != null ? lastFrame.getWidth() : DESKTOP_W;
-        int bh = lastFrame != null ? lastFrame.getHeight() : DESKTOP_H;
+        int bw = lastFrame != null ? lastFrame.getWidth() : FALLBACK_W;
+        int bh = lastFrame != null ? lastFrame.getHeight() : FALLBACK_H;
         fitScale = Math.min(vw / (float) bw, vh / (float) bh);
         matrix.reset();
         matrix.postScale(fitScale, fitScale);
@@ -469,8 +475,8 @@ public class MainActivity extends Activity {
     private void clampPan() {
         int vw = desktop.getWidth();
         int vh = desktop.getHeight();
-        int bw = lastFrame != null ? lastFrame.getWidth() : DESKTOP_W;
-        int bh = lastFrame != null ? lastFrame.getHeight() : DESKTOP_H;
+        int bw = lastFrame != null ? lastFrame.getWidth() : FALLBACK_W;
+        int bh = lastFrame != null ? lastFrame.getHeight() : FALLBACK_H;
         float s = currentScale();
         float[] v = new float[9];
         matrix.getValues(v);
@@ -491,11 +497,11 @@ public class MainActivity extends Activity {
         if (!matrix.invert(inv)) return null;
         float[] pts = {viewX, viewY};
         inv.mapPoints(pts);
-        int bw = lastFrame != null ? lastFrame.getWidth() : DESKTOP_W;
-        int bh = lastFrame != null ? lastFrame.getHeight() : DESKTOP_H;
+        int bw = lastFrame != null ? lastFrame.getWidth() : FALLBACK_W;
+        int bh = lastFrame != null ? lastFrame.getHeight() : FALLBACK_H;
         if (pts[0] < 0 || pts[1] < 0 || pts[0] > bw || pts[1] > bh) return null;
-        // Scale bitmap coords to the box's real desktop size.
-        return new int[]{(int) (pts[0] * DESKTOP_W / bw), (int) (pts[1] * DESKTOP_H / bh)};
+        // Bitmap pixels are desktop pixels, whatever the box resolution.
+        return new int[]{(int) pts[0], (int) pts[1]};
     }
 
     // ------------------------------------------------------------ panels -
@@ -947,7 +953,7 @@ public class MainActivity extends Activity {
         awakeBox.setChecked(keepAwake);
         root.addView(awakeBox);
 
-        TextView about = label("InstaBox Desktop v1.2.0 — token tersimpan terenkripsi di HP ini, "
+        TextView about = label("InstaBox Desktop v1.2.1 — token tersimpan terenkripsi di HP ini, "
                 + "desktop diambil sebagai screenshot berkala dari dalam box.");
         about.setTextSize(12);
         root.addView(about);
