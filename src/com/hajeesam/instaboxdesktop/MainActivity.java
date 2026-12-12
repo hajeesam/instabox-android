@@ -122,6 +122,11 @@ public class MainActivity extends Activity {
     private int vncPointerX;
     private int vncPointerY;
     private long lastPingMs;
+    private android.widget.ImageView cursorView;
+    private Bitmap cursorBitmap;
+    private int cursorHotX;
+    private int cursorHotY;
+    private boolean pointerKnown;
     private boolean keepAwake = true;
 
     // ------------------------------------------------------------ lifecycle -
@@ -228,6 +233,12 @@ public class MainActivity extends Activity {
                 new android.widget.FrameLayout.LayoutParams(size, size);
         tapIndicator.setLayoutParams(lp);
         ((android.widget.FrameLayout) desktop.getParent()).addView(tapIndicator);
+
+        // Local cursor overlay: moves with the finger instantly, like
+        // noVNC, instead of waiting for a server framebuffer round trip.
+        cursorView = new android.widget.ImageView(this);
+        cursorView.setVisibility(View.GONE);
+        ((android.widget.FrameLayout) desktop.getParent()).addView(cursorView, 1);
 
         desktop.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) -> {
             if (!zoomed) fitMatrix();
@@ -341,6 +352,8 @@ public class MainActivity extends Activity {
                         vncPointerDown = true;
                         vncPointerX = xy[0];
                         vncPointerY = xy[1];
+                        pointerKnown = true;
+                        positionCursor();
                         showTapIndicator(downX, downY);
                     }
                 }
@@ -368,6 +381,8 @@ public class MainActivity extends Activity {
                         int[] xy = mapTapClamped(e.getX(), e.getY());
                         vncPointerX = xy[0];
                         vncPointerY = xy[1];
+                        pointerKnown = true;
+                        positionCursor();
                         rfb.pointer(xy[0], xy[1], 1);
                     }
                     lastX = e.getX();
@@ -384,6 +399,7 @@ public class MainActivity extends Activity {
                         matrix.postTranslate(dx, dy);
                         clampPan();
                         desktop.setImageMatrix(matrix);
+                        positionCursor();
                     }
                 } else if (isRunning()) {
                     if (!mouseDragging && dist > slop) {
@@ -568,6 +584,7 @@ public class MainActivity extends Activity {
         matrix.postTranslate((vw - bw * fitScale) / 2f, (vh - bh * fitScale) / 2f);
         desktop.setImageMatrix(matrix);
         zoomed = false;
+        positionCursor();
     }
 
     private void resetZoom() {
@@ -1114,6 +1131,17 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onCursor(Bitmap bitmap, int hotspotX, int hotspotY) {
+                ui.post(() -> {
+                    cursorBitmap = bitmap;
+                    cursorHotX = hotspotX;
+                    cursorHotY = hotspotY;
+                    cursorView.setImageBitmap(bitmap);
+                    positionCursor();
+                });
+            }
+
+            @Override
             public void onClosed(String reason) {
                 ui.post(() -> {
                     if (rfb == holder[0]) rfb = null;
@@ -1170,6 +1198,25 @@ public class MainActivity extends Activity {
             rfb = null;
         }
         vncActive = false;
+        if (cursorView != null) cursorView.setVisibility(View.GONE);
+    }
+
+    private void positionCursor() {
+        if (cursorView == null || cursorBitmap == null || !pointerKnown || !vncActive) {
+            if (cursorView != null) cursorView.setVisibility(View.GONE);
+            return;
+        }
+        float scale = currentScale();
+        float[] pts = {vncPointerX, vncPointerY};
+        matrix.mapPoints(pts);
+        android.widget.FrameLayout.LayoutParams lp =
+                new android.widget.FrameLayout.LayoutParams(
+                        Math.max(1, (int) (cursorBitmap.getWidth() * scale)),
+                        Math.max(1, (int) (cursorBitmap.getHeight() * scale)));
+        lp.leftMargin = (int) (pts[0] - cursorHotX * scale);
+        lp.topMargin = (int) (pts[1] - cursorHotY * scale);
+        cursorView.setLayoutParams(lp);
+        cursorView.setVisibility(View.VISIBLE);
     }
 
     private void sendKeyVnc(String keysym) {
@@ -1259,7 +1306,7 @@ public class MainActivity extends Activity {
         awakeBox.setChecked(keepAwake);
         root.addView(awakeBox);
 
-        TextView about = label("InstaBox Desktop v1.4.1 — token tersimpan terenkripsi di HP ini, "
+        TextView about = label("InstaBox Desktop v1.5.0 — token tersimpan terenkripsi di HP ini, "
                 + "desktop diambil sebagai screenshot berkala dari dalam box.");
         about.setTextSize(12);
         root.addView(about);

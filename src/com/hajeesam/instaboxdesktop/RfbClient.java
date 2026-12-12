@@ -27,6 +27,7 @@ class RfbClient implements WsClient.Listener {
         /** Framebuffer contents changed; invalidate the view. */
         void onUpdate();
         void onClipboard(String text);
+        void onCursor(Bitmap bitmap, int hotspotX, int hotspotY);
         void onClosed(String reason);
     }
 
@@ -193,7 +194,6 @@ class RfbClient implements WsClient.Listener {
                     case 0:
                         readFramebufferUpdate();
                         listener.onUpdate();
-                        if (!paused) requestUpdate(true);
                         break;
                     case 1: { // SetColourMapEntries
                         readExact(1);
@@ -250,7 +250,7 @@ class RfbClient implements WsClient.Listener {
         send(new byte[]{0, 0, 0, 0, 32, 24, 0, 1,
                 0, (byte) 255, 0, (byte) 255, 0, (byte) 255, 16, 8, 0, 0, 0, 0});
         // SetEncodings: ZRLE, CopyRect, Raw, DesktopSize, LastRect
-        int[] encs = {16, 1, 0, -223, -224};
+        int[] encs = {16, 1, 0, -223, -224, -239};
         ByteArrayOutputStream msg = new ByteArrayOutputStream();
         msg.write(2);
         msg.write(0);
@@ -280,6 +280,9 @@ class RfbClient implements WsClient.Listener {
     private void readFramebufferUpdate() throws Exception {
         readExact(1);
         int nRects = readU16();
+        // Pipeline: ask for the next update before decoding this one,
+        // so network round-trip overlaps decode instead of adding to it.
+        if (!paused) requestUpdate(true);
         for (int i = 0; i < nRects; i++) {
             int x = readU16();
             int y = readU16();
@@ -313,6 +316,27 @@ class RfbClient implements WsClient.Listener {
                 }
                 case -224: // LastRect
                     return;
+                case -239: { // Cursor shape; rendered locally, moves instantly
+                    byte[] px = readExact(w * h * 4);
+                    byte[] mask = readExact(((w + 7) / 8) * h);
+                    int[] pixels = new int[w * h];
+                    for (int ci = 0; ci < pixels.length; ci++) {
+                        int row = ci / w;
+                        int col = ci % w;
+                        boolean visible = w > 0 && h > 0
+                                && ((mask[row * ((w + 7) / 8) + col / 8] >> (7 - (col % 8))) & 1) == 1;
+                        int o = ci * 4;
+                        pixels[ci] = (visible ? 0xff000000 : 0)
+                                | ((px[o + 2] & 0xff) << 16)
+                                | ((px[o + 1] & 0xff) << 8) | (px[o] & 0xff);
+                    }
+                    if (w > 0 && h > 0) {
+                        Bitmap cursor = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                        cursor.setPixels(pixels, 0, w, 0, 0, w, h);
+                        listener.onCursor(cursor, x, y);
+                    }
+                    break;
+                }
                 default:
                     throw new IOException("Encoding VNC tidak didukung: " + enc);
             }
