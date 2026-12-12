@@ -33,6 +33,7 @@ echo "== resources =="
   --java build/gen \
   --min-sdk-version 26 \
   --target-sdk-version 34 \
+  -A assets \
   build/res.zip
 
 echo "== javac =="
