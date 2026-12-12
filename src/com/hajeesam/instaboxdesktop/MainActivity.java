@@ -229,6 +229,22 @@ public class MainActivity extends Activity {
         viewerTitle.setPadding(dp(10), 0, dp(10), 0);
         viewerTitle.setLayoutParams(new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        viewerTitle.setOnLongClickListener(v -> {
+            String js = "(function(){var ids=[];"
+                    + "document.querySelectorAll('[id]').forEach(function(e){ids.push(e.id)});"
+                    + "return location.href+'\\n'+ids.join(', ');})()";
+            webView.evaluateJavascript(js, value -> {
+                String text = value == null ? "(kosong)" : value;
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(ClipData.newPlainText("DOM", text));
+                new AlertDialog.Builder(this)
+                        .setTitle("Struktur halaman viewer (sudah disalin)")
+                        .setMessage(text)
+                        .setPositiveButton("OK", null)
+                        .show();
+            });
+            return true;
+        });
         bar.addView(viewerTitle);
 
         Button reload = button("⟳", false);
@@ -275,11 +291,18 @@ public class MainActivity extends Activity {
                 // Pin the noVNC control bar open: in a phone WebView it
                 // collapses to an edge handle that is hard to open, so
                 // the drag/keyboard/clipboard/settings tools look missing.
-                String js = "(function(){var css='#noVNC_control_bar{left:0!important;"
-                        + "opacity:1!important;visibility:visible!important}"
-                        + "#noVNC_control_bar_anchor{display:none!important}';"
+                String js = "(function(){"
+                        + "var css='[id*=control_bar]{left:0!important;transform:none!important;"
+                        + "opacity:1!important;visibility:visible!important;display:block!important}"
+                        + "[id*=control_bar_anchor]{display:none!important}';"
                         + "var st=document.createElement('style');st.textContent=css;"
-                        + "document.head.appendChild(st);})()";
+                        + "document.head.appendChild(st);"
+                        + "var a=document.querySelector('[id*=control_bar_anchor]');"
+                        + "if(a){a.click();}"
+                        + "var bars=document.querySelectorAll('[id*=control_bar]');"
+                        + "bars.forEach(function(b){b.classList.remove('noVNC_hidden');"
+                        + "b.style.left='0';b.style.transform='none';});"
+                        + "})()";
                 view.evaluateJavascript(js, null);
                 ui.postDelayed(() -> view.evaluateJavascript(js, null), 2000);
                 ui.postDelayed(() -> view.evaluateJavascript(js, null), 5000);
