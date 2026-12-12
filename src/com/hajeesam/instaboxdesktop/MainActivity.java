@@ -269,7 +269,22 @@ public class MainActivity extends Activity {
         ws.setUseWideViewPort(true);
         ws.setBuiltInZoomControls(true);
         ws.setDisplayZoomControls(false);
-        webView.setWebViewClient(new WebViewClient());
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                // Pin the noVNC control bar open: in a phone WebView it
+                // collapses to an edge handle that is hard to open, so
+                // the drag/keyboard/clipboard/settings tools look missing.
+                String js = "(function(){var css='#noVNC_control_bar{left:0!important;"
+                        + "opacity:1!important;visibility:visible!important}"
+                        + "#noVNC_control_bar_anchor{display:none!important}';"
+                        + "var st=document.createElement('style');st.textContent=css;"
+                        + "document.head.appendChild(st);})()";
+                view.evaluateJavascript(js, null);
+                ui.postDelayed(() -> view.evaluateJavascript(js, null), 2000);
+                ui.postDelayed(() -> view.evaluateJavascript(js, null), 5000);
+            }
+        });
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onProgressChanged(WebView view, int p) {
