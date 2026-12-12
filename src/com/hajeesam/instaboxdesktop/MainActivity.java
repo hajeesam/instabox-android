@@ -282,46 +282,9 @@ public class MainActivity extends Activity {
                 progress.setProgress(p);
             }
         });
-        // Zoom controls: default is fit-whole-desktop (resize=scale);
-        // +/- zoom the WebView, fit resets. WebView handles panning
-        // and touch mapping while zoomed.
-        FrameLayout frame = new FrameLayout(this);
-        frame.setLayoutParams(new LinearLayout.LayoutParams(
+        webView.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        webView.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        frame.addView(webView);
-
-        LinearLayout zoomBar = new LinearLayout(this);
-        zoomBar.setOrientation(LinearLayout.HORIZONTAL);
-        FrameLayout.LayoutParams zlp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        zlp.gravity = Gravity.END | Gravity.BOTTOM;
-        zlp.rightMargin = dp(10);
-        zlp.bottomMargin = dp(10);
-        zoomBar.setLayoutParams(zlp);
-        String[][] zoomDefs = {{"−", "out"}, {"Pas", "fit"}, {"+", "in"}};
-        for (String[] def : zoomDefs) {
-            Button b = button(def[0], false);
-            b.setTextSize(18);
-            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(56), dp(48));
-            blp.leftMargin = dp(6);
-            b.setLayoutParams(blp);
-            final String action = def[1];
-            b.setOnClickListener(v -> {
-                if (action.equals("in")) {
-                    webView.zoomIn();
-                } else if (action.equals("out")) {
-                    webView.zoomOut();
-                } else {
-                    webView.setInitialScale(100);
-                    if (viewingUrl != null) webView.loadUrl(viewingUrl);
-                }
-            });
-            zoomBar.addView(b);
-        }
-        frame.addView(zoomBar);
-        viewerScreen.addView(frame);
+        viewerScreen.addView(webView);
         viewerScreen.setVisibility(View.GONE);
         root.addView(viewerScreen);
     }
@@ -366,7 +329,7 @@ public class MainActivity extends Activity {
                 proxy.start();
                 String url = "http://127.0.0.1:" + proxy.port + "/vnc.html"
                         + "?autoconnect=true&host=127.0.0.1&port=" + proxy.port
-                        + "&encrypt=false&path=websockify&resize=scale&show_dot=true";
+                        + "&encrypt=false&path=websockify&resize=off&show_dot=true";
                 ui.post(() -> {
                     if (viewing != acc) return;
                     viewingUrl = url;

@@ -1109,6 +1109,22 @@ const UI = {
         UI.openConnectPanel();
     },
 
+    // InstaBox Desktop patch: in clip mode, start fitted to the
+    // whole desktop instead of 1:1 zoomed-in. Drag button stays
+    // available; pinch (page zoom) zooms from there.
+    fitViewport() {
+        if (!UI.rfb || !UI.rfb._display) return;
+        if (UI.getSetting('resize') === 'scale') return;
+        const d = UI.rfb._display;
+        const c = document.getElementById('noVNC_container');
+        if (!c || !d.width || !d.height) return;
+        const ratio = Math.min(c.clientWidth / d.width,
+                               c.clientHeight / d.height);
+        if (ratio > 0 && ratio < 1) {
+            d.scale = ratio;
+        }
+    },
+
     connectFinished(e) {
         UI.connected = true;
         UI.inhibitReconnect = false;
@@ -1124,6 +1140,7 @@ const UI = {
 
         // Do this last because it can only be used on rendered elements
         UI.rfb.focus();
+        setTimeout(() => UI.fitViewport(), 300);
     },
 
     disconnectFinished(e) {
