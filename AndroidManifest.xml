@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.hajeesam.instaboxdesktop"
-    android:versionCode="18"
-    android:versionName="3.0.2">
+    android:versionCode="19"
+    android:versionName="3.0.3">
 
     <uses-permission android:name="android.permission.INTERNET" />
 
@@ -16,6 +16,7 @@
 
         <activity
             android:name=".MainActivity"
+            android:windowSoftInputMode="adjustPan"
             android:exported="true"
             android:configChanges="orientation|screenSize|keyboardHidden">
             <intent-filter>

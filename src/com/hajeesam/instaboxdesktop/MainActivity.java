@@ -272,7 +272,7 @@ public class MainActivity extends Activity {
         ws.setDomStorageEnabled(true);
         ws.setLoadWithOverviewMode(true);
         ws.setUseWideViewPort(true);
-        ws.setBuiltInZoomControls(true);
+        ws.setBuiltInZoomControls(false);
         ws.setDisplayZoomControls(false);
         webView.setWebViewClient(new WebViewClient());
         webView.setWebChromeClient(new WebChromeClient() {
@@ -329,7 +329,7 @@ public class MainActivity extends Activity {
                 proxy.start();
                 String url = "http://127.0.0.1:" + proxy.port + "/vnc.html"
                         + "?autoconnect=true&host=127.0.0.1&port=" + proxy.port
-                        + "&encrypt=false&path=websockify&resize=scale&show_dot=true";
+                        + "&encrypt=false&path=websockify&resize=off&show_dot=true";
                 ui.post(() -> {
                     if (viewing != acc) return;
                     viewingUrl = url;
