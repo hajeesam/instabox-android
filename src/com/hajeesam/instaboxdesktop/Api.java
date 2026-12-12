@@ -111,6 +111,20 @@ final class Api {
         return postJson(token, "/v1/machines/" + machineId + "/desktop", body, null);
     }
 
+    /** Real VNC viewer link (dashboard noVNC). viewOnly=false = full control. */
+    static JSONObject desktopStream(String token, String machineId, int ttlSeconds,
+                                    boolean viewOnly) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("ttlSeconds", ttlSeconds);
+        body.put("viewOnly", viewOnly);
+        return postJson(token, "/v1/machines/" + machineId + "/desktop/stream", body, null);
+    }
+
+    /** Revoke every desktop link of the machine and end their sessions. */
+    static void revokeStream(String token, String machineId) throws Exception {
+        request(token, "DELETE", "/v1/machines/" + machineId + "/desktop/stream", null, null);
+    }
+
     static void resume(String token, String machineId) throws Exception {
         Map<String, String> headers = new java.util.HashMap<>();
         headers.put("Idempotency-Key", UUID.randomUUID().toString());

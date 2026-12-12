@@ -35,6 +35,22 @@ resume sleeping machines without opening a browser.
    noVNC-style control bar on the left edge
 ```
 
+## v2.0.0 — browser-style, real VNC links
+
+The app is now shaped like a browser. Accounts are stored by API token
+(encrypted on device, same vault as before — updating keeps them).
+Tapping an account mints its **real VNC viewer link**
+(`POST /v1/machines/{id}/desktop/stream`, interactive, 1-hour TTL) and
+opens it full-screen in a WebView: the same noVNC viewer the InstaBox
+dashboard uses. If the box is asleep it is resumed first. Closing the
+viewer revokes the link (`DELETE .../desktop/stream`). The toolbar can
+reload (fresh link), copy the link, or open it in your external
+browser. Warning: anyone holding a copied link can control that
+desktop until it expires or is revoked — treat it like a password.
+
+The earlier built-in RFB/screenshot viewer (v1.x) was replaced by this
+approach at the user's request; see git history.
+
 ## Features
 
 - **Accounts by token** — add an account by pasting its InstaBox API key.
