@@ -76,30 +76,36 @@ resume sleeping machines without opening a browser.
 
 ## How the desktop view works
 
-The InstaBox API has no desktop or VNC endpoint. What it does have is
-`exec` (run a command in the box) and a files endpoint — and each box runs
-an Xvnc desktop at 1920×1080 with `scrot` and `xdotool` installed. So:
+The InstaBox API has no desktop or VNC endpoint, and each box's VNC port
+is localhost-only. What the API does have is `exec` (run a command in the
+box), and each box runs an Xvnc desktop (resolution varies per box —
+1920×1080 landscape, 800×1512 portrait, …) with `scrot` and `xdotool`
+installed. Measured on a real box, the screenshot itself takes ~10 ms
+in-box; latency is the API round trip. So the pipeline is built to spend
+as few round trips as possible:
 
 ```mermaid
 sequenceDiagram
     participant App as Android app
     participant API as api.instabox.sh
     participant Box as InstaBox machine
-    loop every ~1.2 s while running
-        App->>API: POST /v1/machines/{id}/exec<br/>DISPLAY=:1 scrot -o -q 70 /tmp/shot.jpg
-        API->>Box: run command
-        App->>API: GET /v1/machines/{id}/files/content?path=/tmp/shot.jpg
-        API-->>App: ~80 KB JPEG frame
+    loop target period 0.4 / 0.9 / 1.8 s while running
+        App->>API: POST exec<br/>scrot -p -q 55 + base64 (ONE request)
+        API-->>App: ~55 KB JPEG frame incl. cursor
     end
-    App->>API: POST exec<br/>DISPLAY=:1 xdotool mousemove x y click 1
-    Note over App,Box: tap coordinates mapped to 1920×1080
+    App->>API: POST exec<br/>xdotool mousemove x y click 1; scrot + base64
+    API-->>App: frame showing the click effect (same request)
+    Note over App,Box: tap coords = bitmap pixels = desktop pixels,<br/>whatever the box resolution
 ```
 
-A frame is ~80 KB and captures in ~30 ms inside the box, so the view feels
-live for checking and clicking, at roughly 60 KB/s while you watch. It is
-not 60 fps VNC — for heavy GUI work the dashboard VNC view is still
-smoother — but for "is it running, what's on screen, click that, type
-this" it is exactly enough, and it works for every account from one app.
+One request per frame, and every click/key/type returns a fresh frame
+showing its effect in that same request, so feedback costs a single
+round trip. Honest limit: this is still not VNC — expect roughly 1–3 fps
+depending on your network, versus VNC's fluid stream. For heavy GUI work
+the dashboard VNC view is smoother; for "is it running, what's on screen,
+click that, type this" across all your accounts from one app, this is
+exactly enough. (Never use `xdotool mousemove --sync` in this pipeline:
+measured ~15 s stall in-box when the pointer is over a Chrome window.)
 
 ## Install
 
@@ -160,8 +166,8 @@ src/com/hajeesam/instaboxdesktop/
 
 - One machine per account is shown (the free-plan shape). If an account
   has several machines, the first one is used.
-- Frame rate is ~1 fps by design — enough to see and click, not for video
-  or dragging. There is no drag gesture yet.
+- Frame rate is ~1–3 fps depending on network — enough to see, click,
+  drag and type, not for video. The API has no VNC/desktop endpoint.
 - Typing sends the whole text at once via `xdotool type`; very long text
   or exotic Unicode may be slow or imperfect in some apps inside the box.
 - The app cannot create accounts or API keys — that stays in the InstaBox
@@ -177,9 +183,12 @@ and cannot be exported. The app has no server and sends the token only to
 
 **Why does the desktop update once a second instead of smoothly?**
 Because the API offers screenshots, not a video stream. Each frame is a
-real screenshot of the box, so what you see is always true — just at
-~1 fps. Polling pauses when the app is in the background or the machine
-is asleep, so it does not burn data or keep the box awake.
+real screenshot of the box, so what you see is always true — at roughly
+1–3 fps depending on your network and the refresh setting (Cepat 0,4 s /
+Normal 0,9 s / Hemat 1,8 s target period). Clicks, keys and typing return
+a fresh frame in the same request, so their effect shows after one round
+trip. Polling pauses when the app is in the background or the machine is
+asleep, so it does not burn data or keep the box awake.
 
 **The machine says cooldown. Can I force it awake?**
 No — cooldown is InstaBox's free-plan limit after the max run time. The

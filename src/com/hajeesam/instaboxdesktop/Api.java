@@ -129,59 +129,98 @@ final class Api {
         return r;
     }
 
-    /** One desktop frame as JPEG bytes (1920x1080, ~80 KB at quality 70). */
+    /**
+     * One desktop frame as JPEG bytes, in ONE API request: scrot runs in
+     * the box (measured ~10 ms in-box) and returns base64 in the exec
+     * response. The old two-request version (exec + file download)
+     * doubled frame latency. -p includes the mouse cursor, like VNC.
+     * Desktop size varies per box; the bitmap size is the truth.
+     */
     static byte[] screenshot(String token, String machineId, int quality) throws Exception {
-        // -p includes the mouse cursor so taps visibly move it, like VNC.
-        JSONObject r = exec(token, machineId, "DISPLAY=:1 scrot -p -o -q " + quality + " /tmp/shot.jpg");
-        if (r.optInt("exitCode", -1) != 0) {
-            throw new Exception("scrot gagal: " + r.optString("stderr"));
+        JSONObject r = exec(token, machineId,
+                "DISPLAY=:1 scrot -p -o -q " + quality + " /tmp/shot.jpg && base64 -w0 /tmp/shot.jpg");
+        return decodeFrame(r.optString("stdout"));
+    }
+
+    private static byte[] decodeFrame(String b64) {
+        if (b64 == null) return null;
+        String s = b64.trim();
+        if (s.length() < 100) return null;
+        try {
+            return android.util.Base64.decode(s, android.util.Base64.DEFAULT);
+        } catch (IllegalArgumentException e) {
+            return null;
         }
-        return getBytes(token, "/v1/machines/" + machineId + "/files/content?path=/tmp/shot.jpg");
     }
 
-    static void click(String token, String machineId, int x, int y, int button, int repeat) throws Exception {
-        click(token, machineId, x, y, button, repeat, false, false);
+    /**
+     * Run a desktop action and return a fresh frame showing its effect,
+     * in ONE API request. The action's exit code rides in the first
+     * stdout line ("RC=n") so failures still surface. Measured on a
+     * real box: in-box work is tens of ms; latency is the API round
+     * trip, so one request per action+frame is the fastest possible
+     * through this API. NOTE: never use xdotool mousemove --sync here:
+     * over a Chrome window it stalls ~15 s in-box (measured), which
+     * made clicks feel frozen.
+     */
+    private static byte[] actionWithFrame(String token, String machineId, String actionCmd,
+                                          int quality) throws Exception {
+        String cmd = actionCmd + "; echo RC=$?; sleep 0.12; "
+                + "DISPLAY=:1 scrot -p -o -q " + quality + " /tmp/shot.jpg >/dev/null 2>&1 "
+                + "&& base64 -w0 /tmp/shot.jpg";
+        JSONObject r = exec(token, machineId, cmd);
+        String out = r.optString("stdout");
+        int nl = out.indexOf('\n');
+        String first = nl >= 0 ? out.substring(0, nl).trim() : out.trim();
+        if (first.startsWith("RC=")) {
+            int rc = 0;
+            try { rc = Integer.parseInt(first.substring(3)); } catch (NumberFormatException ignored) {}
+            if (rc != 0) throw new Exception("Perintah di box gagal (" + rc + ")");
+            return decodeFrame(nl >= 0 ? out.substring(nl + 1) : "");
+        }
+        return decodeFrame(out);
     }
 
-    /** Click, optionally holding Ctrl/Alt (for ctrl+click etc.). */
-    static void click(String token, String machineId, int x, int y, int button, int repeat,
-                      boolean ctrl, boolean alt) throws Exception {
+    /** Click (optionally holding Ctrl/Alt); returns frame after the click. */
+    static byte[] click(String token, String machineId, int x, int y, int button, int repeat,
+                        boolean ctrl, boolean alt, int quality) throws Exception {
         StringBuilder cmd = new StringBuilder("DISPLAY=:1 xdotool");
         if (ctrl) cmd.append(" keydown ctrl");
         if (alt) cmd.append(" keydown alt");
-        cmd.append(" mousemove --sync ").append(x).append(' ').append(y);
+        cmd.append(" mousemove ").append(x).append(' ').append(y);
         cmd.append(repeat > 1 ? " click --repeat " + repeat + " " + button : " click " + button);
         if (alt) cmd.append(" keyup alt");
         if (ctrl) cmd.append(" keyup ctrl");
-        exec(token, machineId, cmd.toString());
+        return actionWithFrame(token, machineId, cmd.toString(), quality);
     }
 
     static void mouseDown(String token, String machineId, int x, int y, int button) throws Exception {
-        exec(token, machineId, "DISPLAY=:1 xdotool mousemove --sync " + x + " " + y + " mousedown " + button);
+        exec(token, machineId, "DISPLAY=:1 xdotool mousemove " + x + " " + y + " mousedown " + button);
     }
 
     static void mouseMove(String token, String machineId, int x, int y) throws Exception {
-        exec(token, machineId, "DISPLAY=:1 xdotool mousemove --sync " + x + " " + y);
+        exec(token, machineId, "DISPLAY=:1 xdotool mousemove " + x + " " + y);
     }
 
-    static void mouseUp(String token, String machineId, int x, int y, int button) throws Exception {
-        exec(token, machineId, "DISPLAY=:1 xdotool mousemove --sync " + x + " " + y + " mouseup " + button);
+    /** End a drag; returns frame after mouse-up. */
+    static byte[] mouseUp(String token, String machineId, int x, int y, int button,
+                          int quality) throws Exception {
+        return actionWithFrame(token, machineId,
+                "DISPLAY=:1 xdotool mousemove " + x + " " + y + " mouseup " + button, quality);
     }
 
-    static void scroll(String token, String machineId, int x, int y, boolean down) throws Exception {
-        // Button 4 = wheel up, 5 = wheel down. Repeat for a useful step.
-        click(token, machineId, x, y, down ? 5 : 4, 5);
+    /** Type text; returns frame after typing. */
+    static byte[] typeText(String token, String machineId, String text, int quality) throws Exception {
+        return actionWithFrame(token, machineId,
+                "DISPLAY=:1 xdotool type -- " + shellQuote(text), quality);
     }
 
-    static void typeText(String token, String machineId, String text) throws Exception {
-        exec(token, machineId, "DISPLAY=:1 xdotool type -- " + shellQuote(text));
-    }
-
-    static void key(String token, String machineId, String keysym) throws Exception {
-        exec(token, machineId, "DISPLAY=:1 xdotool key " + keysym);
+    /** Press a key (keysym or combo like ctrl+c); returns frame after. */
+    static byte[] key(String token, String machineId, String keysym, int quality) throws Exception {
+        return actionWithFrame(token, machineId, "DISPLAY=:1 xdotool key " + keysym, quality);
     }
 
     private static String shellQuote(String s) {
-        return "'" + s.replace("'", "'\\''") + "'";
+        return "'" + s.replace("'", "'\''") + "'";
     }
 }

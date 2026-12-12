@@ -109,8 +109,8 @@ public class MainActivity extends Activity {
     private float fitScale = 1f;
     private boolean zoomed = false;
 
-    private int intervalMs = 1200;
-    private int quality = 70;
+    private int intervalMs = 900;
+    private int quality = 55;
     private boolean keepAwake = true;
 
     // ------------------------------------------------------------ lifecycle -
@@ -121,8 +121,11 @@ public class MainActivity extends Activity {
         setContentView(R.layout.activity_main);
         store = new Store(this);
         settings = getSharedPreferences("settings", MODE_PRIVATE);
-        intervalMs = settings.getInt("intervalMs", 1200);
-        quality = settings.getInt("quality", 70);
+        intervalMs = settings.getInt("intervalMs", 900);
+        quality = settings.getInt("quality", 55);
+        // Migrate old slow defaults (v1.2.x) to the faster pipeline.
+        if (intervalMs == 1200) intervalMs = 900;
+        if (quality == 70) quality = 55;
         keepAwake = settings.getBoolean("keepAwake", true);
 
         desktop = findViewById(R.id.desktop);
@@ -386,7 +389,7 @@ public class MainActivity extends Activity {
             pendingSingleTap = null;
             tapDesktop(x, y, 1, 1);
         };
-        ui.postDelayed(pendingSingleTap, 280);
+        ui.postDelayed(pendingSingleTap, 200);
     }
 
     private void cancelPendingTap() {
@@ -424,13 +427,17 @@ public class MainActivity extends Activity {
         if (current == null) return;
         int[] xy = mapTapClamped(viewX, viewY);
         final Store.Account acc = current;
+        final int q = quality;
         controlIo.execute(() -> {
             try {
-                Api.mouseUp(store.token(acc), acc.machineId, xy[0], xy[1], 1);
+                byte[] jpg = Api.mouseUp(store.token(acc), acc.machineId, xy[0], xy[1], 1, q);
+                ui.post(() -> {
+                    showFrame(jpg, acc);
+                    scheduleFrame(intervalMs);
+                });
             } catch (Exception e) {
                 ui.post(() -> statusChip.setText(friendlyError(e)));
             }
-            ui.postDelayed(this::fetchFrame, 300);
         });
     }
 
@@ -739,31 +746,40 @@ public class MainActivity extends Activity {
         if (resumed) ui.postDelayed(frameLoop, delayMs);
     }
 
+    /** Show a JPEG frame returned by screenshot or by an action. */
+    private void showFrame(byte[] jpg, Store.Account acc) {
+        if (jpg == null || current == null || !acc.id.equals(current.id)) return;
+        Bitmap bmp = BitmapFactory.decodeByteArray(jpg, 0, jpg.length);
+        if (bmp == null) return;
+        boolean first = lastFrame == null;
+        Bitmap old = lastFrame;
+        lastFrame = bmp;
+        desktop.setImageBitmap(bmp);
+        if (old != null && old != bmp) old.recycle();
+        if (first && !zoomed) fitMatrix();
+        overlay.setVisibility(View.GONE);
+    }
+
     private void fetchFrame() {
         if (current == null || !isRunning()) return;
         if (frameInFlight) {
-            scheduleFrame(600);
+            scheduleFrame(300);
             return;
         }
         frameInFlight = true;
         final Store.Account acc = current;
         final int q = quality;
+        final long startMs = System.currentTimeMillis();
         frameIo.execute(() -> {
             try {
                 byte[] jpg = Api.screenshot(store.token(acc), acc.machineId, q);
-                Bitmap bmp = BitmapFactory.decodeByteArray(jpg, 0, jpg.length);
                 ui.post(() -> {
                     frameInFlight = false;
-                    if (current != null && acc.id.equals(current.id) && bmp != null) {
-                        boolean first = lastFrame == null;
-                        Bitmap old = lastFrame;
-                        lastFrame = bmp;
-                        desktop.setImageBitmap(bmp);
-                        if (old != null && old != bmp) old.recycle();
-                        if (first && !zoomed) fitMatrix();
-                        overlay.setVisibility(View.GONE);
-                    }
-                    scheduleFrame(intervalMs);
+                    showFrame(jpg, acc);
+                    // Pipeline: interval is the target period, not a
+                    // pause added after each fetch.
+                    long elapsed = System.currentTimeMillis() - startMs;
+                    scheduleFrame(Math.max(50, intervalMs - elapsed));
                 });
             } catch (Exception e) {
                 ui.post(() -> {
@@ -796,13 +812,19 @@ public class MainActivity extends Activity {
         final boolean ctrl = modCtrl;
         final boolean alt = modAlt;
         clearModifiers();
+        final int q = quality;
         controlIo.execute(() -> {
             try {
-                Api.click(store.token(acc), acc.machineId, xy[0], xy[1], button, repeat, ctrl, alt);
+                // Frame showing the click effect returns in the same request.
+                byte[] jpg = Api.click(store.token(acc), acc.machineId, xy[0], xy[1],
+                        button, repeat, ctrl, alt, q);
+                ui.post(() -> {
+                    showFrame(jpg, acc);
+                    scheduleFrame(intervalMs);
+                });
             } catch (Exception e) {
                 ui.post(() -> statusChip.setText(friendlyError(e)));
             }
-            ui.postDelayed(this::fetchFrame, 300);
         });
     }
 
@@ -842,13 +864,17 @@ public class MainActivity extends Activity {
 
     private void typeIntoBox(String text) {
         final Store.Account acc = current;
+        final int q = quality;
         controlIo.execute(() -> {
             try {
-                Api.typeText(store.token(acc), acc.machineId, text);
+                byte[] jpg = Api.typeText(store.token(acc), acc.machineId, text, q);
+                ui.post(() -> {
+                    showFrame(jpg, acc);
+                    scheduleFrame(intervalMs);
+                });
             } catch (Exception e) {
                 ui.post(() -> statusChip.setText(friendlyError(e)));
             }
-            ui.postDelayed(this::fetchFrame, 300);
         });
     }
 
@@ -871,13 +897,17 @@ public class MainActivity extends Activity {
     private void sendKey(String keysym) {
         if (!requireRunning()) return;
         final Store.Account acc = current;
+        final int q = quality;
         controlIo.execute(() -> {
             try {
-                Api.key(store.token(acc), acc.machineId, keysym);
+                byte[] jpg = Api.key(store.token(acc), acc.machineId, keysym, q);
+                ui.post(() -> {
+                    showFrame(jpg, acc);
+                    scheduleFrame(intervalMs);
+                });
             } catch (Exception e) {
                 ui.post(() -> statusChip.setText(friendlyError(e)));
             }
-            ui.postDelayed(this::fetchFrame, 300);
         });
     }
 
@@ -923,8 +953,8 @@ public class MainActivity extends Activity {
         root.addView(label("Kecepatan refresh desktop"));
         RadioGroup intervalGroup = new RadioGroup(this);
         intervalGroup.setOrientation(RadioGroup.HORIZONTAL);
-        int[] intervals = {600, 1200, 2500};
-        String[] intervalLabels = {"0,6 dtk", "1,2 dtk", "2,5 dtk"};
+        int[] intervals = {400, 900, 1800};
+        String[] intervalLabels = {"Cepat 0,4 dtk", "Normal 0,9 dtk", "Hemat 1,8 dtk"};
         for (int i = 0; i < intervals.length; i++) {
             RadioButton rb = new RadioButton(this);
             rb.setText(intervalLabels[i]);
@@ -937,7 +967,7 @@ public class MainActivity extends Activity {
         root.addView(label("Kualitas gambar"));
         RadioGroup qualityGroup = new RadioGroup(this);
         qualityGroup.setOrientation(RadioGroup.HORIZONTAL);
-        int[] qualities = {50, 70, 85};
+        int[] qualities = {40, 55, 75};
         String[] qualityLabels = {"Hemat", "Normal", "Tajam"};
         for (int i = 0; i < qualities.length; i++) {
             RadioButton rb = new RadioButton(this);
@@ -953,7 +983,7 @@ public class MainActivity extends Activity {
         awakeBox.setChecked(keepAwake);
         root.addView(awakeBox);
 
-        TextView about = label("InstaBox Desktop v1.2.1 — token tersimpan terenkripsi di HP ini, "
+        TextView about = label("InstaBox Desktop v1.3.0 — token tersimpan terenkripsi di HP ini, "
                 + "desktop diambil sebagai screenshot berkala dari dalam box.");
         about.setTextSize(12);
         root.addView(about);
